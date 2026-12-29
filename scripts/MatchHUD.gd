@@ -684,7 +684,7 @@ func _sync_pause_state() -> void:
 	if _simulation == null:
 		return
 	var paused := bool(_simulation.get("is_paused"))
-	var finished := _simulation.get("is_finished") == true
+	var finished: bool = _simulation.get("is_finished") == true
 	if _pause_overlay != null:
 		_pause_overlay.visible = paused and not finished
 	if _pause_button != null:
