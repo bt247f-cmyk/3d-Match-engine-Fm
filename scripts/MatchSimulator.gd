@@ -592,7 +592,7 @@ func _carrier_decide(agent: Agent) -> void:
 
 	if team_progress > 15.0:
 		var offside_runner := _find_offside_runner(agent)
-		if offside_runner >= 0 and _rng.randf() < 0.22:
+		if offside_runner >= 0 and _rng.randf() < 0.16:
 			_start_pass(agent, offside_runner, false, false, false)
 			return
 
@@ -1250,7 +1250,8 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 				target_progress = agent.base_x + ball_progress * 0.18 - 2.0
 
 	if attacking and agent.role == "FWD" and ball_progress > 8.0:
-		target_progress += 4.5 + 3.0 * agent.positioning
+		var opponent_line := _second_last_defender_line(agent.team)
+		target_progress = maxf(target_progress, opponent_line + 0.8 + 1.8 * agent.positioning)
 
 	target_progress = clampf(target_progress, -47.0, 50.5)
 
