@@ -67,9 +67,8 @@ func set_shadow_target(shadow: MeshInstance3D) -> void:
 	_shadow = shadow
 	if _shadow == null:
 		return
-	var shadow_material := _shadow.material_override
-	if shadow_material is StandardMaterial3D:
-		_shadow_material = shadow_material
+	if _shadow.material_override is StandardMaterial3D:
+		_shadow_material = _shadow.material_override as StandardMaterial3D
 		_shadow_base_alpha = _shadow_material.albedo_color.a
 	_update_visuals()
 
