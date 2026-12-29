@@ -1250,9 +1250,7 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 				target_progress = agent.base_x + ball_progress * 0.18 - 2.0
 
 	if attacking and agent.role == "FWD" and ball_progress > 8.0:
-		if _ball_owner >= 0 and _ball_owner < _agents.size():
-			if _agents[_ball_owner].team == agent.team:
-				target_progress += 4.5 + 3.0 * agent.positioning
+		target_progress += 4.5 + 3.0 * agent.positioning
 
 	target_progress = clampf(target_progress, -47.0, 50.5)
 
