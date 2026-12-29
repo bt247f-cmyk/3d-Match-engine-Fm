@@ -4,6 +4,7 @@ const BALL_SCRIPT = preload("res://scripts/MatchBall.gd")
 const CAMERA_SCRIPT = preload("res://scripts/BroadcastCamera.gd")
 const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
 const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
+const SETUP_SCENE = preload("res://scenes/MatchSetup.tscn")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -27,6 +28,19 @@ var broadcast_camera
 var simulation
 var match_hud
 var _player_nodes: Array = []
+var _setup_screen
+var _match_started := false
+
+var _home_team_name := "HOME"
+var _away_team_name := "AWAY"
+var _home_shirt_color := Color(0.76, 0.055, 0.075)
+var _away_shirt_color := Color(0.035, 0.18, 0.68)
+var _home_formation := "4-3-3"
+var _away_formation := "4-4-2"
+var _home_pressing := "balanced"
+var _away_pressing := "balanced"
+var _match_minutes := 90
+var _initial_speed := 1.0
 
 var _line_material: StandardMaterial3D
 var _goal_frame_material: StandardMaterial3D
@@ -38,11 +52,9 @@ func _ready() -> void:
 	_build_lights()
 	_build_stadium()
 	_build_goals()
-	_build_players()
 	_build_ball()
 	_build_camera()
-	_start_simulation()
-	_build_hud()
+	_show_setup_screen()
 
 
 func _build_environment() -> void:
@@ -418,12 +430,14 @@ func _build_players() -> void:
 	players_root.name = "Players"
 	add_child(players_root)
 
-	var home_jersey := _material(Color(0.76, 0.055, 0.075), 0.72)
-	var home_shorts := _material(Color(0.95, 0.95, 0.92), 0.8)
-	var home_socks := _material(Color(0.68, 0.045, 0.06), 0.85)
-	var away_jersey := _material(Color(0.035, 0.18, 0.68), 0.72)
-	var away_shorts := _material(Color(0.92, 0.95, 0.98), 0.8)
-	var away_socks := _material(Color(0.035, 0.16, 0.60), 0.85)
+	var home_shorts_color := _shorts_for_shirt(_home_shirt_color)
+	var away_shorts_color := _shorts_for_shirt(_away_shirt_color)
+	var home_jersey := _material(_home_shirt_color, 0.72)
+	var home_shorts := _material(home_shorts_color, 0.8)
+	var home_socks := _material(_home_shirt_color.darkened(0.18), 0.85)
+	var away_jersey := _material(_away_shirt_color, 0.72)
+	var away_shorts := _material(away_shorts_color, 0.8)
+	var away_socks := _material(_away_shirt_color.darkened(0.18), 0.85)
 	var boots := _material(Color(0.035, 0.04, 0.05), 0.55)
 	var hair := _material(Color(0.06, 0.045, 0.035), 0.9)
 	var skin_materials: Array[StandardMaterial3D] = [
@@ -506,7 +520,17 @@ func _start_simulation() -> void:
 	simulation = SIMULATOR_SCRIPT.new()
 	simulation.name = "MatchSimulator"
 	add_child(simulation)
-	simulation.setup(_player_nodes, football)
+	simulation.setup(
+		_player_nodes,
+		football,
+		-1,
+		_home_formation,
+		_away_formation,
+		_home_pressing,
+		_away_pressing,
+		float(_match_minutes) * 60.0,
+		_initial_speed
+	)
 
 
 func _build_player(
@@ -613,7 +637,51 @@ func _build_hud() -> void:
 		return
 	match_hud = HUD_SCENE.instantiate()
 	add_child(match_hud)
-	match_hud.setup(simulation, broadcast_camera)
+	match_hud.setup(simulation, broadcast_camera, _home_team_name, _away_team_name)
+
+
+func _show_setup_screen() -> void:
+	_setup_screen = SETUP_SCENE.instantiate()
+	add_child(_setup_screen)
+	_setup_screen.kick_off_requested.connect(_on_kick_off_requested)
+
+
+func _on_kick_off_requested(config: Dictionary) -> void:
+	if _match_started:
+		return
+	_match_started = true
+	_home_team_name = String(config.get("home_name", "HOME"))
+	_away_team_name = String(config.get("away_name", "AWAY"))
+	_home_shirt_color = Color.from_string(
+		String(config.get("home_color", "#d62828")),
+		Color(0.76, 0.055, 0.075)
+	)
+	_away_shirt_color = Color.from_string(
+		String(config.get("away_color", "#1d4ed8")),
+		Color(0.035, 0.18, 0.68)
+	)
+	_home_formation = String(config.get("home_formation", "4-3-3"))
+	_away_formation = String(config.get("away_formation", "4-4-2"))
+	_home_pressing = String(config.get("home_pressing", "balanced"))
+	_away_pressing = String(config.get("away_pressing", "balanced"))
+	_match_minutes = int(config.get("match_minutes", 90))
+	_initial_speed = float(config.get("simulation_speed", 1))
+
+	if _setup_screen != null:
+		_setup_screen.visible = false
+		_setup_screen.queue_free()
+		_setup_screen = null
+
+	_build_players()
+	_start_simulation()
+	_build_hud()
+
+
+func _shorts_for_shirt(shirt: Color) -> Color:
+	var luminance := 0.2126 * shirt.r + 0.7152 * shirt.g + 0.0722 * shirt.b
+	if luminance < 0.62:
+		return Color(0.95, 0.95, 0.92)
+	return Color(0.08, 0.10, 0.14)
 
 
 func _create_net_material() -> StandardMaterial3D:

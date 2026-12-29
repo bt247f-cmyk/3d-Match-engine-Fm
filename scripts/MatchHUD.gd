@@ -16,6 +16,14 @@ const PRESSING_OPTIONS := [
 
 var _simulation
 var _camera
+var _team_names: Array[String] = ["HOME", "AWAY"]
+
+var _home_label: Label
+var _away_label: Label
+var _summary_home_label: Label
+var _summary_away_label: Label
+var _stats_home_header: Label
+var _stats_away_header: Label
 
 var _score_label: Label
 var _timer_label: Label
@@ -79,10 +87,18 @@ func _ready() -> void:
 	_ensure_built()
 
 
-func setup(simulation_node, camera_node) -> void:
+func setup(
+	simulation_node,
+	camera_node,
+	home_name: String = "HOME",
+	away_name: String = "AWAY"
+) -> void:
 	_ensure_built()
 	_simulation = simulation_node
 	_camera = camera_node
+	_team_names[0] = _clean_team_name(home_name, "HOME")
+	_team_names[1] = _clean_team_name(away_name, "AWAY")
+	_apply_team_names()
 
 	if _simulation != null and _simulation.has_signal("match_event"):
 		if not _simulation.match_event.is_connected(_on_match_event):
@@ -241,6 +257,7 @@ func _build_scoreboard(root: Control) -> void:
 	home_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	home_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	score_row.add_child(home_label)
+	_home_label = home_label
 
 	_score_label = _make_label("0 - 0", 30, Color(0.97, 0.99, 0.98, 1.0))
 	_score_label.name = "ScoreLabel"
@@ -252,6 +269,7 @@ func _build_scoreboard(root: Control) -> void:
 	away_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	away_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	score_row.add_child(away_label)
+	_away_label = away_label
 
 	_timer_label = _make_label("0:00", 16, Color(0.82, 0.93, 0.89, 1.0))
 	_timer_label.name = "TimerLabel"
@@ -448,11 +466,13 @@ func _build_stats_overlay(root: Control) -> void:
 	home_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	home_header.custom_minimum_size = Vector2(58.0, 0.0)
 	team_header.add_child(home_header)
+	_stats_home_header = home_header
 
 	var away_header := _make_label("AWAY", 10, Color(0.58, 0.76, 1.0, 0.9))
 	away_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	away_header.custom_minimum_size = Vector2(58.0, 0.0)
 	team_header.add_child(away_header)
+	_stats_away_header = away_header
 
 	var possession_row := _add_summary_stat_row(layout, "Possession")
 	_stats_home_possession = possession_row[0]
@@ -682,6 +702,7 @@ func _build_summary_overlay(root: Control) -> void:
 	home_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	home_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	score_row.add_child(home_label)
+	_summary_home_label = home_label
 
 	_summary_score_label = _make_label("0 - 0", 26, Color(0.97, 0.99, 0.98, 1.0))
 	_summary_score_label.name = "FullTimeScoreLabel"
@@ -692,6 +713,7 @@ func _build_summary_overlay(root: Control) -> void:
 	away_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	away_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	score_row.add_child(away_label)
+	_summary_away_label = away_label
 
 	var header_row := HBoxContainer.new()
 	header_row.name = "FullTimeHeaderRow"
@@ -1426,7 +1448,34 @@ func _format_commentary(event_type: String, team: int, player_number: int, other
 
 func _team_name(team: int) -> String:
 	if team == 0:
-		return "HOME"
+		return _team_names[0]
 	if team == 1:
-		return "AWAY"
+		return _team_names[1]
 	return "TEAM"
+
+
+func _clean_team_name(value: String, fallback: String) -> String:
+	var trimmed := value.strip_edges()
+	if trimmed.is_empty():
+		return fallback
+	if trimmed.length() > 12:
+		return trimmed.substr(0, 12)
+	return trimmed
+
+
+func _apply_team_names() -> void:
+	if _home_label != null:
+		_home_label.text = _team_names[0]
+	if _away_label != null:
+		_away_label.text = _team_names[1]
+	if _summary_home_label != null:
+		_summary_home_label.text = _team_names[0]
+	if _summary_away_label != null:
+		_summary_away_label.text = _team_names[1]
+	if _stats_home_header != null:
+		_stats_home_header.text = _team_names[0]
+	if _stats_away_header != null:
+		_stats_away_header.text = _team_names[1]
+	for index in range(_tactics_team_buttons.size()):
+		var button: Button = _tactics_team_buttons[index]
+		button.text = _team_names[index]

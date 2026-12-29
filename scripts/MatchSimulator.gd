@@ -31,6 +31,7 @@ const PRESSING_NAMES := ["low", "balanced", "high"]
 var home_score := 0
 var away_score := 0
 var match_time := 0.0
+var match_duration := MATCH_DURATION
 var simulation_speed := 1.0
 var is_paused := false
 var is_finished := false
@@ -49,6 +50,8 @@ var _xg := [0.0, 0.0]
 var _shot_events: Array = []
 var _team_formations: Array[String] = ["4-3-3", "4-4-2"]
 var _team_pressing: Array[String] = ["balanced", "balanced"]
+var _initial_formations: Array[String] = ["4-3-3", "4-4-2"]
+var _initial_pressing: Array[String] = ["balanced", "balanced"]
 var _substitutions_used := [0, 0]
 var _bench: Array = [[], []]
 var _starting_lineups: Array = [[], []]
@@ -114,17 +117,34 @@ func _ready() -> void:
 		set_physics_process(false)
 
 
-func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
+func setup(
+	player_nodes: Array,
+	ball_node,
+	rng_seed: int = -1,
+	home_formation: String = "4-3-3",
+	away_formation: String = "4-4-2",
+	home_pressing: String = "balanced",
+	away_pressing: String = "balanced",
+	duration_seconds: float = 5400.0,
+	initial_speed: float = 1.0
+) -> void:
 	_football = ball_node
 	_agents.clear()
 	_starting_lineups = [[], []]
 	_bench = [[], []]
-	_team_formations[0] = String(DEFAULT_FORMATIONS[0])
-	_team_formations[1] = String(DEFAULT_FORMATIONS[1])
-	_team_pressing[0] = "balanced"
-	_team_pressing[1] = "balanced"
+
+	_team_formations[0] = home_formation if FORMATION_NAMES.has(home_formation) else String(DEFAULT_FORMATIONS[0])
+	_team_formations[1] = away_formation if FORMATION_NAMES.has(away_formation) else String(DEFAULT_FORMATIONS[1])
+	_team_pressing[0] = home_pressing if PRESSING_NAMES.has(home_pressing) else "balanced"
+	_team_pressing[1] = away_pressing if PRESSING_NAMES.has(away_pressing) else "balanced"
+	_initial_formations[0] = _team_formations[0]
+	_initial_formations[1] = _team_formations[1]
+	_initial_pressing[0] = _team_pressing[0]
+	_initial_pressing[1] = _team_pressing[1]
 	_substitutions_used[0] = 0
 	_substitutions_used[1] = 0
+	match_duration = clampf(duration_seconds, 60.0, 7200.0)
+	set_simulation_speed(initial_speed)
 
 	if rng_seed >= 0:
 		_rng.seed = rng_seed
@@ -526,10 +546,10 @@ func _apply_formation_slots(team: int) -> void:
 
 
 func _reset_tactics_and_squads() -> void:
-	_team_formations[0] = String(DEFAULT_FORMATIONS[0])
-	_team_formations[1] = String(DEFAULT_FORMATIONS[1])
-	_team_pressing[0] = "balanced"
-	_team_pressing[1] = "balanced"
+	_team_formations[0] = _initial_formations[0]
+	_team_formations[1] = _initial_formations[1]
+	_team_pressing[0] = _initial_pressing[0]
+	_team_pressing[1] = _initial_pressing[1]
 	_apply_formation_slots(0)
 	_apply_formation_slots(1)
 
@@ -642,8 +662,8 @@ func _simulation_tick(dt: float) -> void:
 	if is_finished:
 		return
 
-	match_time = minf(match_time + dt * MATCH_CLOCK_RATE, MATCH_DURATION)
-	if match_time >= MATCH_DURATION:
+	match_time = minf(match_time + dt * MATCH_CLOCK_RATE, match_duration)
+	if match_time >= match_duration:
 		is_finished = true
 		_restart_active = false
 		_ball_in_flight = false
