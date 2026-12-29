@@ -88,10 +88,13 @@ func _ready() -> void:
 		set_physics_process(false)
 
 
-func setup(player_nodes: Array, ball_node) -> void:
+func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
 	_football = ball_node
 	_agents.clear()
-	_rng.randomize()
+	if rng_seed >= 0:
+		_rng.seed = rng_seed
+	else:
+		_rng.randomize()
 
 	if _football != null:
 		_football.set_physics_process(false)
@@ -630,7 +633,8 @@ func _choose_pass_receiver(agent: Agent, pressure: float) -> int:
 	var own_progress := agent.pos.x * dir
 	var best := -1
 	var best_score := -1.0e20
-	var through_ball := _rng.randf() < 0.08
+	var through_ball_chance := 0.16 if own_progress > 15.0 else 0.06
+	var through_ball := _rng.randf() < through_ball_chance
 
 	for i in range(_agents.size()):
 		var other: Agent = _agents[i]
@@ -1225,9 +1229,9 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 	if attacking and agent.role == "FWD" and ball_progress > 8.0:
 		if _ball_owner >= 0 and _ball_owner < _agents.size():
 			if _agents[_ball_owner].team == agent.team:
-				target_progress += 1.5 + 2.5 * agent.positioning
+				target_progress += 2.5 + 3.0 * agent.positioning
 
-	target_progress = clampf(target_progress, -47.0, 49.5)
+	target_progress = clampf(target_progress, -47.0, 50.5)
 
 	var width_scale := 0.86 if attacking else 0.70
 	if absf(agent.base_z) >= 19.0:

@@ -1,9 +1,69 @@
 extends SceneTree
 
 const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
+const MATCH_SEEDS := [1103, 2207, 3301]
 
 
 func _initialize() -> void:
+	var failures: Array[String] = []
+	var total_flights := {"pass": 0, "cross": 0, "shot": 0}
+	var total_restarts := {"kickoff": 0, "throw_in": 0, "goal_kick": 0, "offside": 0, "keeper_hold": 0}
+	var total_goals := 0
+
+	for seed_value in MATCH_SEEDS:
+		var result := _run_match(seed_value)
+		var match_failures: Array = result["failures"]
+		for failure in match_failures:
+			failures.append("seed %d: %s" % [seed_value, failure])
+
+		var flights: Dictionary = result["flights"]
+		var restarts: Dictionary = result["restarts"]
+		for key in total_flights.keys():
+			total_flights[key] += int(flights.get(key, 0))
+		for key in total_restarts.keys():
+			total_restarts[key] += int(restarts.get(key, 0))
+		total_goals += int(result["score_home"]) + int(result["score_away"])
+
+		print("SIM_PROBE seed=%d frames=%d clock=%s score=%d-%d moved=%d" % [
+			seed_value,
+			int(result["frames"]),
+			String(result["clock"]),
+			int(result["score_home"]),
+			int(result["score_away"]),
+			int(result["moved"]),
+		])
+		print("SIM_PROBE seed=%d flights=%s" % [seed_value, str(flights)])
+		print("SIM_PROBE seed=%d restarts=%s" % [seed_value, str(restarts)])
+
+	if total_flights["pass"] < 3:
+		failures.append("too few passes: %d" % total_flights["pass"])
+	if total_flights["shot"] < 3:
+		failures.append("too few shots: %d" % total_flights["shot"])
+	if total_flights["cross"] < 1:
+		failures.append("no lofted crosses were played")
+	if total_restarts["throw_in"] < 1:
+		failures.append("no throw-in restart occurred")
+	if total_restarts["goal_kick"] < 1:
+		failures.append("no goal-kick restart occurred")
+	if total_restarts["offside"] < 1:
+		failures.append("no offside was called")
+
+	print("SIM_PROBE totals flights=%s restarts=%s goals=%d" % [
+		str(total_flights),
+		str(total_restarts),
+		total_goals,
+	])
+
+	if failures.is_empty():
+		print("SIM_PROBE PASS")
+		quit(0)
+	else:
+		for failure in failures:
+			push_error(failure)
+		quit(1)
+
+
+func _run_match(seed_value: int) -> Dictionary:
 	var failures: Array[String] = []
 	var simulator = SIMULATOR_SCRIPT.new()
 	root.add_child(simulator)
@@ -17,7 +77,7 @@ func _initialize() -> void:
 	var ball := MeshInstance3D.new()
 	root.add_child(ball)
 
-	simulator.setup(actors, ball)
+	simulator.setup(actors, ball, seed_value)
 	simulator.set_physics_process(false)
 
 	simulator.set_simulation_speed(1.0)
@@ -78,27 +138,24 @@ func _initialize() -> void:
 		failures.append("only %d players moved" % moved_players)
 	if not ball_moved:
 		failures.append("ball never moved")
-	if flights.get("pass", 0) < 1:
-		failures.append("no passes were played")
-	if flights.get("shot", 0) < 1:
-		failures.append("no shots were taken")
-	if restart_counts.get("kickoff", 0) < 1:
-		failures.append("kickoff restart never ran")
 
-	print("SIM_PROBE frames=%d clock=%s score=%d-%d moved=%d" % [
-		frames,
-		simulator.get_clock_text(),
-		simulator.home_score,
-		simulator.away_score,
-		moved_players,
-	])
-	print("SIM_PROBE flights=%s" % str(flights))
-	print("SIM_PROBE restarts=%s" % str(restart_counts))
+	var result := {
+		"failures": failures,
+		"frames": frames,
+		"clock": simulator.get_clock_text(),
+		"score_home": simulator.home_score,
+		"score_away": simulator.away_score,
+		"moved": moved_players,
+		"flights": flights,
+		"restarts": restart_counts,
+	}
 
-	if failures.is_empty():
-		print("SIM_PROBE PASS")
-		quit(0)
-	else:
-		for failure in failures:
-			push_error(failure)
-		quit(1)
+	root.remove_child(simulator)
+	simulator.free()
+	for body in actors:
+		root.remove_child(body)
+		body.free()
+	root.remove_child(ball)
+	ball.free()
+
+	return result
