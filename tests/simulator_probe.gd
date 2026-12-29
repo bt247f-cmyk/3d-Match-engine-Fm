@@ -180,7 +180,7 @@ func _test_pause_and_reset() -> Array[String]:
 		failures.append("substitute number was not applied to the on-field player")
 	if float(simulator._agents[9].fatigue) > 0.05:
 		failures.append("substitute did not enter with reduced fatigue")
-	var replaced_label := actors[9].get_node_or_null("NumberLabel")
+	var replaced_label: Node = actors[9].get_node_or_null("NumberLabel")
 	if not (replaced_label is Label3D) or String((replaced_label as Label3D).text) != "17":
 		failures.append("substitute number label was not updated")
 	if simulator.get_substitutions_used(0) != 1:
