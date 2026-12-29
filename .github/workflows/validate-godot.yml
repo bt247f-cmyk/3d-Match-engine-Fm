@@ -45,3 +45,8 @@ jobs:
             echo "Godot reported errors while running the match simulation."
             exit 1
           fi
+
+      - name: Run full-match simulator probe
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/simulator_probe.gd

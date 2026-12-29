@@ -630,6 +630,7 @@ func _choose_pass_receiver(agent: Agent, pressure: float) -> int:
 	var own_progress := agent.pos.x * dir
 	var best := -1
 	var best_score := -1.0e20
+	var through_ball := _rng.randf() < 0.08
 
 	for i in range(_agents.size()):
 		var other: Agent = _agents[i]
@@ -652,7 +653,7 @@ func _choose_pass_receiver(agent: Agent, pressure: float) -> int:
 			score -= 4.0
 			if pressure < 2.2:
 				score += 3.0
-		if _is_offside(agent.team, agent.pos, other.pos):
+		if _is_offside(agent.team, agent.pos, other.pos) and not through_ball:
 			score -= 9.0
 		if forward < -4.0 and own_progress > 10.0:
 			score -= 1.2
@@ -1221,7 +1222,12 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 			_:
 				target_progress = agent.base_x + ball_progress * 0.18 - 2.0
 
-	target_progress = clampf(target_progress, -47.0, 47.0)
+	if attacking and agent.role == "FWD" and ball_progress > 8.0:
+		if _ball_owner >= 0 and _ball_owner < _agents.size():
+			if _agents[_ball_owner].team == agent.team:
+				target_progress += 1.5 + 2.5 * agent.positioning
+
+	target_progress = clampf(target_progress, -47.0, 49.5)
 
 	var width_scale := 0.86 if attacking else 0.70
 	if absf(agent.base_z) >= 19.0:
