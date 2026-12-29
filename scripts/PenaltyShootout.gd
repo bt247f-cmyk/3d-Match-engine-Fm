@@ -25,6 +25,7 @@ const TEAM_COLORS := [
 
 var _built := false
 var _setup_called := false
+static var pending_config: Dictionary = {}
 var _home_name := "HOME"
 var _away_name := "AWAY"
 var _home_color := Color(0.76, 0.055, 0.075)
@@ -84,16 +85,24 @@ var _zone_selected_style: StyleBoxFlat
 var _zone_disabled_style: StyleBoxFlat
 
 
+static func queue_launch_config(config: Dictionary) -> void:
+	pending_config = config.duplicate(true)
+
+
 func _ready() -> void:
 	_ensure_built()
 	if not _setup_called:
 		var config := {}
-		var tree := get_tree()
-		if tree != null and tree.has_meta("penalty_shootout_config"):
-			var stored = tree.get_meta("penalty_shootout_config")
-			if stored is Dictionary:
-				config = (stored as Dictionary).duplicate(true)
-			tree.remove_meta("penalty_shootout_config")
+		if not pending_config.is_empty():
+			config = pending_config.duplicate(true)
+			pending_config = {}
+		elif is_inside_tree():
+			var tree := get_tree()
+			if tree != null and tree.has_meta("penalty_shootout_config"):
+				var stored = tree.get_meta("penalty_shootout_config")
+				if stored is Dictionary:
+					config = (stored as Dictionary).duplicate(true)
+				tree.remove_meta("penalty_shootout_config")
 		setup(config)
 	var viewport := get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_update_zone_layout):

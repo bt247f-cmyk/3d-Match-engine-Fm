@@ -6,6 +6,7 @@ const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
 const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 const SETUP_SCENE = preload("res://scenes/MatchSetup.tscn")
 const SEASON_MANAGER = preload("res://scripts/SeasonManager.gd")
+const SHOOTOUT_SCRIPT = preload("res://scripts/PenaltyShootout.gd")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -689,7 +690,7 @@ func _launch_shootout(config: Dictionary) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	tree.set_meta("penalty_shootout_config", config.duplicate(true))
+	SHOOTOUT_SCRIPT.queue_launch_config(config)
 	tree.change_scene_to_file("res://scenes/PenaltyShootout.tscn")
 
 

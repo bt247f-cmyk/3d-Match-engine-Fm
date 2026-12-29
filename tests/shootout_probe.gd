@@ -1,6 +1,7 @@
 extends SceneTree
 
 const SHOOTOUT_SCENE = preload("res://scenes/PenaltyShootout.tscn")
+const PENALTY_SCRIPT = preload("res://scripts/PenaltyShootout.gd")
 const SETUP_SCENE = preload("res://scenes/MatchSetup.tscn")
 const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 const PITCH_SCENE = preload("res://scenes/MatchPitch.tscn")
@@ -519,8 +520,8 @@ func _test_launch_integrations(failures: Array[String]) -> void:
 	root.remove_child(pitch)
 	pitch.free()
 
-	# Tree metadata is consumed and applied by the shootout scene.
-	set_meta("penalty_shootout_config", {
+	# Queued launch config is consumed and applied by the shootout scene.
+	PENALTY_SCRIPT.queue_launch_config({
 		"home_name": "Rovers",
 		"away_name": "United",
 		"home_color": "#15803d",
@@ -534,7 +535,7 @@ func _test_launch_integrations(failures: Array[String]) -> void:
 	var launched_away: Label = launched.find_child("ShootoutAwayLabel", true, false)
 	if launched_home == null or launched_home.text != "Rovers" or launched_away == null or launched_away.text != "United":
 		failures.append("shootout scene did not apply the handed-off team names")
-	if has_meta("penalty_shootout_config"):
+	if not PENALTY_SCRIPT.pending_config.is_empty():
 		failures.append("shootout launch config was not cleared after use")
 	root.remove_child(launched)
 	launched.free()
