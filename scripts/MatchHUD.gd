@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const SHOT_MAP_SCRIPT = preload("res://scripts/ShotMapView.gd")
 const CAMERA_PRESETS := [
 	{"id": "tv", "label": "TV Broadcast", "node": "TVBroadcastButton"},
 	{"id": "topdown", "label": "Tactical Top-Down", "node": "TopDownButton"},
@@ -43,6 +44,22 @@ var _summary_away_shots: Label
 var _summary_home_scorers: Label
 var _summary_away_scorers: Label
 
+var _stats_button: Button
+var _stats_overlay: Control
+var _stats_open := false
+var _stats_refresh_timer := 0.0
+var _shot_map_view
+var _stats_home_possession: Label
+var _stats_away_possession: Label
+var _stats_home_shots: Label
+var _stats_away_shots: Label
+var _stats_home_on_target: Label
+var _stats_away_on_target: Label
+var _stats_home_pass_accuracy: Label
+var _stats_away_pass_accuracy: Label
+var _stats_home_xg: Label
+var _stats_away_xg: Label
+
 var _speed_buttons: Dictionary = {}
 var _camera_buttons: Dictionary = {}
 
@@ -83,12 +100,13 @@ func setup(simulation_node, camera_node) -> void:
 	_sync_scoreboard()
 	if _simulation != null:
 		_sync_speed_buttons(float(_simulation.simulation_speed))
+		_set_stats_open(false)
 		_sync_pause_state()
 		if _simulation.get("is_finished") == true:
 			_on_match_finished()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _simulation == null:
 		return
 
@@ -108,6 +126,12 @@ func _process(_delta: float) -> void:
 	var speed := float(_simulation.simulation_speed)
 	if absf(speed - _last_speed) > 0.01:
 		_sync_speed_buttons(speed)
+
+	if _stats_open:
+		_stats_refresh_timer -= delta
+		if _stats_refresh_timer <= 0.0:
+			_stats_refresh_timer = 0.2
+			_refresh_stats_panel()
 
 
 func _ensure_built() -> void:
@@ -167,6 +191,7 @@ func _build_interface() -> void:
 	_build_scoreboard(root)
 	_build_camera_switcher(root)
 	_build_commentary_ticker(root)
+	_build_stats_overlay(root)
 	_build_pause_overlay(root)
 	_build_summary_overlay(root)
 	_build_tactics_overlay(root)
@@ -180,9 +205,9 @@ func _build_scoreboard(root: Control) -> void:
 	panel.anchor_top = 0.0
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.0
-	panel.offset_left = -126.0
+	panel.offset_left = -150.0
 	panel.offset_top = 12.0
-	panel.offset_right = 126.0
+	panel.offset_right = 150.0
 	panel.offset_bottom = 144.0
 	panel.add_theme_stylebox_override(
 		"panel",
@@ -245,14 +270,18 @@ func _build_scoreboard(root: Control) -> void:
 		var button := _make_button(
 			"%dx" % int(speed_value),
 			"Speed%dxButton" % int(speed_value),
-			12,
-			Vector2(46.0, 38.0)
+			11,
+			Vector2(44.0, 38.0)
 		)
 		button.pressed.connect(_on_speed_pressed.bind(speed_value))
 		speed_row.add_child(button)
 		_speed_buttons[speed_value] = button
 
-	_pause_button = _make_button("Pause", "PauseButton", 12, Vector2(64.0, 38.0))
+	_stats_button = _make_button("Stats", "StatsButton", 11, Vector2(54.0, 38.0))
+	_stats_button.pressed.connect(_on_stats_pressed)
+	speed_row.add_child(_stats_button)
+
+	_pause_button = _make_button("Pause", "PauseButton", 11, Vector2(62.0, 38.0))
 	_pause_button.pressed.connect(_on_pause_pressed)
 	speed_row.add_child(_pause_button)
 
@@ -345,6 +374,152 @@ func _build_commentary_ticker(root: Control) -> void:
 	_previous_commentary = _make_label("", 12, Color(0.78, 0.86, 0.84, 0.62))
 	_previous_commentary.name = "PreviousCommentary"
 	layout.add_child(_previous_commentary)
+
+
+func _build_stats_overlay(root: Control) -> void:
+	_stats_overlay = Control.new()
+	_stats_overlay.name = "StatsOverlay"
+	_stats_overlay.visible = false
+	_stats_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_stats_overlay)
+	_stats_overlay.anchor_left = 0.0
+	_stats_overlay.anchor_top = 0.0
+	_stats_overlay.anchor_right = 1.0
+	_stats_overlay.anchor_bottom = 1.0
+	_stats_overlay.offset_left = 0.0
+	_stats_overlay.offset_top = 0.0
+	_stats_overlay.offset_right = 0.0
+	_stats_overlay.offset_bottom = 0.0
+
+	var panel := PanelContainer.new()
+	panel.name = "StatsPanel"
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -150.0
+	panel.offset_top = -182.0
+	panel.offset_right = 150.0
+	panel.offset_bottom = 182.0
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color(0.035, 0.055, 0.075, 0.97),
+			Color(1.0, 1.0, 1.0, 0.2),
+			12.0,
+			8.0,
+			18
+		)
+	)
+	_stats_overlay.add_child(panel)
+
+	var layout := VBoxContainer.new()
+	layout.name = "StatsLayout"
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_theme_constant_override("separation", 4)
+	panel.add_child(layout)
+
+	var header := HBoxContainer.new()
+	header.name = "StatsHeader"
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 6)
+	layout.add_child(header)
+
+	var title := _make_label("MATCH STATS", 16, Color(0.97, 0.99, 0.98, 1.0))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var close_button := _make_button("Close", "StatsCloseButton", 11, Vector2(58.0, 30.0))
+	close_button.pressed.connect(_on_stats_close_pressed)
+	header.add_child(close_button)
+
+	var team_header := HBoxContainer.new()
+	team_header.name = "StatsTeamHeader"
+	team_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	team_header.add_theme_constant_override("separation", 6)
+	layout.add_child(team_header)
+
+	var spacer := _make_label("", 10, Color(1.0, 1.0, 1.0, 0.0))
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	team_header.add_child(spacer)
+
+	var home_header := _make_label("HOME", 10, Color(1.0, 0.55, 0.5, 0.9))
+	home_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	home_header.custom_minimum_size = Vector2(58.0, 0.0)
+	team_header.add_child(home_header)
+
+	var away_header := _make_label("AWAY", 10, Color(0.58, 0.76, 1.0, 0.9))
+	away_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	away_header.custom_minimum_size = Vector2(58.0, 0.0)
+	team_header.add_child(away_header)
+
+	var possession_row := _add_summary_stat_row(layout, "Possession")
+	_stats_home_possession = possession_row[0]
+	_stats_away_possession = possession_row[1]
+	_stats_home_possession.name = "StatsHomePossession"
+	_stats_away_possession.name = "StatsAwayPossession"
+
+	var shots_row := _add_summary_stat_row(layout, "Shots")
+	_stats_home_shots = shots_row[0]
+	_stats_away_shots = shots_row[1]
+	_stats_home_shots.name = "StatsHomeShots"
+	_stats_away_shots.name = "StatsAwayShots"
+
+	var target_row := _add_summary_stat_row(layout, "Shots on Target")
+	_stats_home_on_target = target_row[0]
+	_stats_away_on_target = target_row[1]
+	_stats_home_on_target.name = "StatsHomeShotsOnTarget"
+	_stats_away_on_target.name = "StatsAwayShotsOnTarget"
+
+	var accuracy_row := _add_summary_stat_row(layout, "Pass Accuracy")
+	_stats_home_pass_accuracy = accuracy_row[0]
+	_stats_away_pass_accuracy = accuracy_row[1]
+	_stats_home_pass_accuracy.name = "StatsHomePassAccuracy"
+	_stats_away_pass_accuracy.name = "StatsAwayPassAccuracy"
+
+	var xg_row := _add_summary_stat_row(layout, "Expected Goals (xG)")
+	_stats_home_xg = xg_row[0]
+	_stats_away_xg = xg_row[1]
+	_stats_home_xg.name = "StatsHomeXg"
+	_stats_away_xg.name = "StatsAwayXg"
+
+	var shot_header := HBoxContainer.new()
+	shot_header.name = "StatsShotHeader"
+	shot_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shot_header.add_theme_constant_override("separation", 6)
+	layout.add_child(shot_header)
+
+	var shot_title := _make_label("SHOT MAP", 10, Color(0.54, 0.90, 0.72, 0.95))
+	shot_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shot_header.add_child(shot_title)
+
+	_add_stats_legend_item(shot_header, Color(0.40, 0.96, 0.58, 0.98), "Goal")
+	_add_stats_legend_item(shot_header, Color(1.0, 0.74, 0.24, 0.95), "Saved")
+	_add_stats_legend_item(shot_header, Color(0.93, 0.52, 0.48, 0.9), "Off target")
+
+	_shot_map_view = SHOT_MAP_SCRIPT.new()
+	_shot_map_view.name = "ShotMapView"
+	_shot_map_view.custom_minimum_size = Vector2(0.0, 156.0)
+	_shot_map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(_shot_map_view)
+
+
+func _add_stats_legend_item(parent: HBoxContainer, color: Color, text: String) -> void:
+	var item := HBoxContainer.new()
+	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.add_theme_constant_override("separation", 3)
+	parent.add_child(item)
+
+	var marker := ColorRect.new()
+	marker.color = color
+	marker.custom_minimum_size = Vector2(8.0, 8.0)
+	marker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.add_child(marker)
+
+	var label := _make_label(text, 9, Color(0.82, 0.90, 0.88, 0.85))
+	item.add_child(label)
 
 
 func _build_pause_overlay(root: Control) -> void:
@@ -930,6 +1105,7 @@ func _on_pause_pressed() -> void:
 	if bool(_simulation.get("is_paused")):
 		_simulation.resume_match()
 	else:
+		_set_stats_open(false)
 		_simulation.pause_match()
 	_sync_pause_state()
 
@@ -943,6 +1119,7 @@ func _on_resume_pressed() -> void:
 
 func _on_restart_pressed() -> void:
 	_tactics_open = false
+	_set_stats_open(false)
 	if _simulation != null and _simulation.has_method("reset_match"):
 		_simulation.reset_match()
 	if _previous_commentary != null:
@@ -961,6 +1138,7 @@ func _on_match_finished() -> void:
 	if _simulation == null:
 		return
 	_tactics_open = false
+	_set_stats_open(false)
 	_update_summary()
 	if _summary_overlay != null:
 		_summary_overlay.visible = true
@@ -1102,6 +1280,67 @@ func _pressing_label(level: String) -> String:
 		if String(entry["id"]) == level:
 			return String(entry["label"])
 	return level.capitalize()
+
+
+func _on_stats_pressed() -> void:
+	_set_stats_open(not _stats_open)
+
+
+func _on_stats_close_pressed() -> void:
+	_set_stats_open(false)
+
+
+func _set_stats_open(open: bool) -> void:
+	_stats_open = open
+	if _stats_overlay != null:
+		_stats_overlay.visible = open
+	if _stats_button != null:
+		_stats_button.text = "Hide" if open else "Stats"
+		_style_toggle_button(_stats_button, open)
+	if open:
+		_stats_refresh_timer = 0.0
+		_refresh_stats_panel()
+
+
+func _refresh_stats_panel() -> void:
+	if _simulation == null or _stats_overlay == null:
+		return
+	_stats_home_possession.text = "%d%%" % _get_possession_percent(0)
+	_stats_away_possession.text = "%d%%" % _get_possession_percent(1)
+	_stats_home_shots.text = str(_get_shot_count(0))
+	_stats_away_shots.text = str(_get_shot_count(1))
+	_stats_home_on_target.text = str(_get_shots_on_target(0))
+	_stats_away_on_target.text = str(_get_shots_on_target(1))
+	_stats_home_pass_accuracy.text = "%d%%" % _get_pass_accuracy(0)
+	_stats_away_pass_accuracy.text = "%d%%" % _get_pass_accuracy(1)
+	_stats_home_xg.text = "%.2f" % _get_xg(0)
+	_stats_away_xg.text = "%.2f" % _get_xg(1)
+	if _shot_map_view != null:
+		_shot_map_view.set_shots(_get_shot_events())
+
+
+func _get_shots_on_target(team: int) -> int:
+	if _simulation != null and _simulation.has_method("get_shots_on_target"):
+		return int(_simulation.get_shots_on_target(team))
+	return 0
+
+
+func _get_pass_accuracy(team: int) -> int:
+	if _simulation != null and _simulation.has_method("get_pass_accuracy"):
+		return int(_simulation.get_pass_accuracy(team))
+	return 0
+
+
+func _get_xg(team: int) -> float:
+	if _simulation != null and _simulation.has_method("get_xg"):
+		return float(_simulation.get_xg(team))
+	return 0.0
+
+
+func _get_shot_events() -> Array:
+	if _simulation != null and _simulation.has_method("get_shot_events"):
+		return _simulation.get_shot_events()
+	return []
 
 
 func _update_summary() -> void:

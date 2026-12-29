@@ -14,6 +14,10 @@ class MockSimulation extends RefCounted:
 	var is_paused := false
 	var is_finished := false
 	var shots := [0, 0]
+	var shots_on_target := [0, 0]
+	var pass_accuracy := [0, 0]
+	var xg := [0.0, 0.0]
+	var shot_events: Array = []
 	var possession := [50, 50]
 	var goalscorers: Array = []
 	var formations := ["4-3-3", "4-4-2"]
@@ -80,6 +84,10 @@ class MockSimulation extends RefCounted:
 		is_paused = false
 		is_finished = false
 		shots = [0, 0]
+		shots_on_target = [0, 0]
+		pass_accuracy = [0, 0]
+		xg = [0.0, 0.0]
+		shot_events.clear()
 		possession = [50, 50]
 		goalscorers.clear()
 		formations = ["4-3-3", "4-4-2"]
@@ -99,6 +107,24 @@ class MockSimulation extends RefCounted:
 
 	func get_goalscorers() -> Array:
 		return goalscorers.duplicate(true)
+
+	func get_shots_on_target(team: int) -> int:
+		if team < 0 or team > 1:
+			return 0
+		return int(shots_on_target[team])
+
+	func get_pass_accuracy(team: int) -> int:
+		if team < 0 or team > 1:
+			return 0
+		return int(pass_accuracy[team])
+
+	func get_xg(team: int) -> float:
+		if team < 0 or team > 1:
+			return 0.0
+		return float(xg[team])
+
+	func get_shot_events() -> Array:
+		return shot_events.duplicate(true)
 
 	func get_formation(team: int) -> String:
 		if team < 0 or team > 1:
@@ -365,6 +391,74 @@ func _initialize() -> void:
 				failures.append("full-time restart did not reset the timer: %s" % timer_label.text)
 			if latest_label.text != "Kick-off!":
 				failures.append("full-time restart did not reset commentary: %s" % latest_label.text)
+
+		var stats_button: Button = hud.find_child("StatsButton", true, false)
+		var stats_overlay: Control = hud.find_child("StatsOverlay", true, false)
+		var stats_close: Button = hud.find_child("StatsCloseButton", true, false)
+		var stats_home_possession: Label = hud.find_child("StatsHomePossession", true, false)
+		var stats_away_possession: Label = hud.find_child("StatsAwayPossession", true, false)
+		var stats_home_shots: Label = hud.find_child("StatsHomeShots", true, false)
+		var stats_away_shots: Label = hud.find_child("StatsAwayShots", true, false)
+		var stats_home_on_target: Label = hud.find_child("StatsHomeShotsOnTarget", true, false)
+		var stats_away_on_target: Label = hud.find_child("StatsAwayShotsOnTarget", true, false)
+		var stats_home_accuracy: Label = hud.find_child("StatsHomePassAccuracy", true, false)
+		var stats_away_accuracy: Label = hud.find_child("StatsAwayPassAccuracy", true, false)
+		var stats_home_xg: Label = hud.find_child("StatsHomeXg", true, false)
+		var stats_away_xg: Label = hud.find_child("StatsAwayXg", true, false)
+		var shot_map = hud.find_child("ShotMapView", true, false)
+
+		if stats_button == null or stats_overlay == null or stats_close == null or stats_home_possession == null or stats_away_possession == null or stats_home_shots == null or stats_away_shots == null or stats_home_on_target == null or stats_away_on_target == null or stats_home_accuracy == null or stats_away_accuracy == null or stats_home_xg == null or stats_away_xg == null or shot_map == null:
+			failures.append("statistics panel controls are missing")
+		else:
+			simulation.possession = [58, 42]
+			simulation.shots = [8, 5]
+			simulation.shots_on_target = [4, 2]
+			simulation.pass_accuracy = [83, 76]
+			simulation.xg = [1.85, 0.92]
+			simulation.shot_events = [
+				{"team": 0, "x": 10.0, "z": 2.0, "outcome": "goal"},
+				{"team": 0, "x": 20.0, "z": -5.0, "outcome": "save"},
+				{"team": 1, "x": -15.0, "z": 3.0, "outcome": "miss"},
+				{"team": 0, "x": 5.0, "z": 0.0, "outcome": "miss"},
+			]
+
+			if stats_overlay.visible:
+				failures.append("statistics panel started expanded")
+			stats_button.pressed.emit()
+			if not stats_overlay.visible:
+				failures.append("statistics panel did not expand")
+			if stats_button.text != "Hide":
+				failures.append("stats button label was %s while expanded" % stats_button.text)
+			if stats_home_possession.text != "58%" or stats_away_possession.text != "42%":
+				failures.append("stats possession was %s / %s" % [stats_home_possession.text, stats_away_possession.text])
+			if stats_home_shots.text != "8" or stats_away_shots.text != "5":
+				failures.append("stats shots were %s / %s" % [stats_home_shots.text, stats_away_shots.text])
+			if stats_home_on_target.text != "4" or stats_away_on_target.text != "2":
+				failures.append("stats shots on target were %s / %s" % [stats_home_on_target.text, stats_away_on_target.text])
+			if stats_home_accuracy.text != "83%" or stats_away_accuracy.text != "76%":
+				failures.append("stats pass accuracy was %s / %s" % [stats_home_accuracy.text, stats_away_accuracy.text])
+			if stats_home_xg.text != "1.85" or stats_away_xg.text != "0.92":
+				failures.append("stats xG was %s / %s" % [stats_home_xg.text, stats_away_xg.text])
+			if not shot_map.has_method("get_shot_count") or int(shot_map.get_shot_count()) != 4:
+				failures.append("shot map did not receive every attempt")
+
+			simulation.shots = [9, 5]
+			simulation.xg = [2.01, 0.92]
+			hud._process(0.25)
+			if stats_home_shots.text != "9" or stats_home_xg.text != "2.01":
+				failures.append("statistics panel did not update live")
+
+			stats_button.pressed.emit()
+			if stats_overlay.visible:
+				failures.append("stats button did not collapse the panel")
+			if stats_button.text != "Stats":
+				failures.append("stats button label was %s after collapsing" % stats_button.text)
+			stats_button.pressed.emit()
+			stats_close.pressed.emit()
+			if stats_overlay.visible:
+				failures.append("stats close button did not collapse the panel")
+			if stats_button.text != "Stats":
+				failures.append("stats button label was %s after close" % stats_button.text)
 
 		var pause_tactics_button: Button = hud.find_child("PauseTacticsButton", true, false)
 		var pause_panel_overlay: Control = hud.find_child("PauseOverlay", true, false)

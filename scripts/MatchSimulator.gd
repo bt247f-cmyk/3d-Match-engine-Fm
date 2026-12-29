@@ -36,11 +36,17 @@ var is_paused := false
 var is_finished := false
 var home_shots := 0
 var away_shots := 0
+var home_shots_on_target := 0
+var away_shots_on_target := 0
 
 var _initialized := false
 var _agents: Array = []
 var _possession_time := [0.0, 0.0]
 var _goalscorers: Array = []
+var _passes_attempted := [0, 0]
+var _passes_completed := [0, 0]
+var _xg := [0.0, 0.0]
+var _shot_events: Array = []
 var _team_formations: Array[String] = ["4-3-3", "4-4-2"]
 var _team_pressing: Array[String] = ["balanced", "balanced"]
 var _substitutions_used := [0, 0]
@@ -296,6 +302,8 @@ func _reset_match_state() -> void:
 	away_score = 0
 	home_shots = 0
 	away_shots = 0
+	home_shots_on_target = 0
+	away_shots_on_target = 0
 	match_time = 0.0
 	is_paused = false
 	is_finished = false
@@ -304,6 +312,13 @@ func _reset_match_state() -> void:
 	_possession_time[0] = 0.0
 	_possession_time[1] = 0.0
 	_goalscorers.clear()
+	_passes_attempted[0] = 0
+	_passes_attempted[1] = 0
+	_passes_completed[0] = 0
+	_passes_completed[1] = 0
+	_xg[0] = 0.0
+	_xg[1] = 0.0
+	_shot_events.clear()
 	_substitutions_used[0] = 0
 	_substitutions_used[1] = 0
 
@@ -575,6 +590,38 @@ func get_possession_percent(team: int) -> int:
 
 func get_goalscorers() -> Array:
 	return _goalscorers.duplicate(true)
+
+
+func get_shots_on_target(team: int) -> int:
+	if team == 0:
+		return home_shots_on_target
+	if team == 1:
+		return away_shots_on_target
+	return 0
+
+
+func get_pass_accuracy(team: int) -> int:
+	if team < 0 or team > 1:
+		return 0
+	var attempts := int(_passes_attempted[team])
+	if attempts <= 0:
+		return 0
+	return int(round(float(_passes_completed[team]) / float(attempts) * 100.0))
+
+
+func get_xg(team: int) -> float:
+	if team < 0 or team > 1:
+		return 0.0
+	return float(_xg[team])
+
+
+func get_shot_events() -> Array:
+	return _shot_events.duplicate(true)
+
+
+func _calculate_xg(distance: float, lateral: float) -> float:
+	var angle_factor := 1.0 - clampf(absf(lateral) / 32.0, 0.0, 0.45)
+	return clampf(1.05 * exp(-distance / 9.0) * angle_factor, 0.01, 0.85)
 
 
 func _physics_process(delta: float) -> void:
@@ -1049,6 +1096,8 @@ func _start_pass(passer: Agent, receiver_index: int, lofted: bool, cross: bool, 
 	if receiver == null:
 		return
 
+	_passes_attempted[passer.team] += 1
+
 	var dir := _attack_dir(passer.team)
 	var distance := passer.pos.distance_to(receiver.pos)
 	var offside := false
@@ -1242,6 +1291,18 @@ func _attempt_shot(shooter: Agent) -> void:
 		home_shots += 1
 	else:
 		away_shots += 1
+	if outcome == "goal" or outcome == "save":
+		if team == 0:
+			home_shots_on_target += 1
+		else:
+			away_shots_on_target += 1
+	_xg[team] += _calculate_xg(distance, shooter.pos.y)
+	_shot_events.append({
+		"team": team,
+		"x": shooter.pos.x,
+		"z": shooter.pos.y,
+		"outcome": outcome,
+	})
 	match_event.emit("shot", shooter.team, shooter.number, 0)
 
 
@@ -1346,6 +1407,7 @@ func _resolve_flight() -> void:
 		return
 
 	if outcome == "complete":
+		_passes_completed[team] += 1
 		if receiver_index < 0:
 			receiver_index = _nearest_agent_to(landing, team, false)
 		var receiver := _agent_at(receiver_index)

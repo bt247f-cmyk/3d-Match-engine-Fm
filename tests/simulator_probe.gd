@@ -155,6 +155,20 @@ func _test_pause_and_reset() -> Array[String]:
 	if simulator.get_goalscorers().size() != 1:
 		failures.append("goalscorer list getter returned wrong size")
 
+	simulator._passes_attempted[0] = 10
+	simulator._passes_completed[0] = 7
+	simulator._xg[0] = 1.25
+	simulator.home_shots_on_target = 3
+	simulator._shot_events.append({"team": 0, "x": 10.0, "z": 2.0, "outcome": "goal"})
+	if simulator.get_pass_accuracy(0) != 70:
+		failures.append("pass accuracy getter returned wrong value")
+	if absf(simulator.get_xg(0) - 1.25) > 0.001:
+		failures.append("xg getter returned wrong value")
+	if simulator.get_shots_on_target(0) != 3:
+		failures.append("shots-on-target getter returned wrong value")
+	if simulator.get_shot_events().size() != 1:
+		failures.append("shot events getter returned wrong size")
+
 	simulator.set_formation(0, "3-5-2")
 	if simulator.get_formation(0) != "3-5-2":
 		failures.append("formation setter did not store 3-5-2")
@@ -212,10 +226,18 @@ func _test_pause_and_reset() -> Array[String]:
 		failures.append("reset_match did not clear shots")
 	if simulator.match_time != 0.0 or simulator.get_clock_text() != "0:00":
 		failures.append("reset_match did not reset the clock")
-	if not simulator.get_goalscorers().is_empty():
+	if simulator.get_goalscorers().is_empty() == false:
 		failures.append("reset_match did not clear goalscorers")
 	if simulator.get_possession_percent(0) != 50 or simulator.get_possession_percent(1) != 50:
 		failures.append("reset_match did not reset possession")
+	if simulator.get_shots_on_target(0) != 0 or simulator.get_shots_on_target(1) != 0:
+		failures.append("reset_match did not clear shots on target")
+	if simulator.get_pass_accuracy(0) != 0 or simulator.get_pass_accuracy(1) != 0:
+		failures.append("reset_match did not reset pass accuracy")
+	if absf(simulator.get_xg(0)) > 0.0001 or absf(simulator.get_xg(1)) > 0.0001:
+		failures.append("reset_match did not reset xg")
+	if not simulator.get_shot_events().is_empty():
+		failures.append("reset_match did not clear the shot map events")
 	if simulator.get_formation(0) != "4-3-3" or simulator.get_formation(1) != "4-4-2":
 		failures.append("reset_match did not restore default formations")
 	if simulator.get_pressing_intensity(0) != "balanced" or simulator.get_pressing_intensity(1) != "balanced":
@@ -328,6 +350,37 @@ func _run_match(seed_value: int) -> Dictionary:
 		failures.append("only %d players moved" % moved_players)
 	if not ball_moved:
 		failures.append("ball never moved")
+
+	if simulator.get_shots_on_target(0) > simulator.home_shots or simulator.get_shots_on_target(1) > simulator.away_shots:
+		failures.append("shots on target exceeded total shots")
+	var shot_events: Array = simulator.get_shot_events()
+	if shot_events.size() != simulator.home_shots + simulator.away_shots:
+		failures.append("shot map events did not match total shots")
+	var goal_outcomes_home := 0
+	var goal_outcomes_away := 0
+	for event in shot_events:
+		if not (event is Dictionary):
+			failures.append("shot map event was not a dictionary")
+			continue
+		var event_team := int(event.get("team", -1))
+		var event_outcome := String(event.get("outcome", ""))
+		if event_team != 0 and event_team != 1:
+			failures.append("shot map event had invalid team")
+		if event_outcome != "goal" and event_outcome != "save" and event_outcome != "miss":
+			failures.append("shot map event had invalid outcome")
+		if event_outcome == "goal":
+			if event_team == 0:
+				goal_outcomes_home += 1
+			else:
+				goal_outcomes_away += 1
+	if goal_outcomes_home < simulator.home_score or goal_outcomes_away < simulator.away_score:
+		failures.append("goal shot outcomes were fewer than the final score")
+	for team in [0, 1]:
+		var accuracy := simulator.get_pass_accuracy(team)
+		if accuracy < 0 or accuracy > 100:
+			failures.append("pass accuracy was outside 0-100")
+		if simulator.get_xg(team) < 0.0:
+			failures.append("xg was negative")
 
 	var result := {
 		"failures": failures,
