@@ -1,0 +1,1348 @@
+extends Node
+
+signal goal_scored(team: int)
+signal match_finished()
+
+enum AIState { SUPPORT, PRESS, DRIBBLE, PASS, SHOOT, GOALKEEPER_SAVE }
+enum RestartKind { NONE, KICKOFF, THROW_IN, GOAL_KICK, OFFSIDE, KEEPER_HOLD }
+
+const TICK_SECONDS := 1.0 / 60.0
+const MATCH_CLOCK_RATE := 30.0
+const MATCH_DURATION := 5400.0
+const MAX_TICKS_PER_FRAME := 12
+
+const HALF_LENGTH := 52.5
+const HALF_WIDTH := 34.0
+const GOAL_HALF_WIDTH := 3.66
+const GOAL_HEIGHT := 2.44
+const SIX_YARD_DEPTH := 5.5
+const BALL_RADIUS := 0.22
+const PLAYER_SEPARATION := 1.15
+
+var home_score := 0
+var away_score := 0
+var match_time := 0.0
+var simulation_speed := 1.0
+var is_finished := false
+
+var _initialized := false
+var _agents: Array = []
+var _football
+var _rng := RandomNumberGenerator.new()
+var _accumulator := 0.0
+var _tackle_cooldown := 0.0
+
+var _ball_pos := Vector2.ZERO
+var _ball_altitude := BALL_RADIUS
+var _ball_owner := -1
+var _ball_possession_team := -1
+var _ball_in_flight := false
+
+var _flight_kind := ""
+var _flight_outcome := ""
+var _flight_from := Vector2.ZERO
+var _flight_to := Vector2.ZERO
+var _flight_start_height := BALL_RADIUS
+var _flight_target_height := BALL_RADIUS
+var _flight_arc := 0.0
+var _flight_curve := 0.0
+var _flight_elapsed := 0.0
+var _flight_duration := 1.0
+var _flight_receiver := -1
+var _flight_kicker := -1
+var _flight_team := -1
+var _flight_offside := false
+
+var _restart_active := false
+var _restart_kind := RestartKind.NONE
+var _restart_team := -1
+var _restart_timer := 0.0
+var _restart_spot := Vector2.ZERO
+var _restart_holder := -1
+var _restart_holder_spot := Vector2.ZERO
+
+
+class Agent:
+	var index := -1
+	var node: CharacterBody3D
+	var team := 0
+	var number := 0
+	var role := "MID"
+	var base_x := 0.0
+	var base_z := 0.0
+	var pace := 0.6
+	var passing := 0.6
+	var finishing := 0.5
+	var positioning := 0.6
+	var pos := Vector2.ZERO
+	var vel := Vector2.ZERO
+	var target := Vector2.ZERO
+	var state := 0
+	var state_timer := 0.0
+	var decision_timer := 0.0
+	var is_gk := false
+
+
+func _ready() -> void:
+	if not _initialized:
+		set_physics_process(false)
+
+
+func setup(player_nodes: Array, ball_node) -> void:
+	_football = ball_node
+	_agents.clear()
+	_rng.randomize()
+
+	if _football != null:
+		_football.set_physics_process(false)
+
+	var home_slots := _home_slots()
+	var away_slots := _away_slots()
+	var count := mini(player_nodes.size(), 22)
+
+	for index in range(count):
+		var team := 0 if index < 11 else 1
+		var slot_index := index % 11
+		var slots: Array = home_slots if team == 0 else away_slots
+		var slot: Dictionary = slots[slot_index]
+
+		var agent := Agent.new()
+		agent.index = index
+		agent.node = player_nodes[index]
+		agent.team = team
+		agent.number = slot_index + 1
+		agent.role = String(slot["role"])
+		agent.base_x = float(slot["x"])
+		agent.base_z = float(slot["z"])
+		agent.is_gk = agent.role == "GK"
+		_assign_attributes(agent)
+		agent.pos = Vector2(agent.base_x * _attack_dir(team), agent.base_z)
+		agent.target = agent.pos
+		agent.node.position = Vector3(agent.pos.x, 0.0, agent.pos.y)
+		agent.node.rotation.y = PI * 0.5 if team == 0 else -PI * 0.5
+		_agents.append(agent)
+
+	_reset_match_state()
+	_initialized = true
+	_start_restart(RestartKind.KICKOFF, 0, Vector2.ZERO, 1.2)
+	_push_ball_visual()
+	set_physics_process(true)
+
+
+func _home_slots() -> Array:
+	return [
+		{"role": "GK", "x": -49.0, "z": 0.0},
+		{"role": "DEF", "x": -36.0, "z": -24.0},
+		{"role": "DEF", "x": -37.0, "z": -8.0},
+		{"role": "DEF", "x": -37.0, "z": 8.0},
+		{"role": "DEF", "x": -36.0, "z": 24.0},
+		{"role": "MID", "x": -18.0, "z": -14.0},
+		{"role": "MID", "x": -21.0, "z": 0.0},
+		{"role": "MID", "x": -18.0, "z": 14.0},
+		{"role": "FWD", "x": -7.0, "z": -21.0},
+		{"role": "FWD", "x": -7.0, "z": 0.0},
+		{"role": "FWD", "x": -7.0, "z": 21.0},
+	]
+
+
+func _away_slots() -> Array:
+	return [
+		{"role": "GK", "x": -49.0, "z": 0.0},
+		{"role": "DEF", "x": -36.0, "z": 24.0},
+		{"role": "DEF", "x": -37.0, "z": 8.0},
+		{"role": "DEF", "x": -37.0, "z": -8.0},
+		{"role": "DEF", "x": -36.0, "z": -24.0},
+		{"role": "MID", "x": -18.0, "z": 24.0},
+		{"role": "MID", "x": -19.0, "z": 8.0},
+		{"role": "MID", "x": -19.0, "z": -8.0},
+		{"role": "MID", "x": -18.0, "z": -24.0},
+		{"role": "FWD", "x": -6.5, "z": -10.0},
+		{"role": "FWD", "x": -6.5, "z": 10.0},
+	]
+
+
+func _assign_attributes(agent: Agent) -> void:
+	match agent.role:
+		"GK":
+			agent.pace = 0.55
+			agent.passing = 0.68
+			agent.finishing = 0.25
+			agent.positioning = 0.86
+		"DEF":
+			agent.pace = 0.68
+			agent.passing = 0.66
+			agent.finishing = 0.38
+			agent.positioning = 0.80
+		"MID":
+			agent.pace = 0.72
+			agent.passing = 0.82
+			agent.finishing = 0.60
+			agent.positioning = 0.72
+		_:
+			agent.pace = 0.82
+			agent.passing = 0.68
+			agent.finishing = 0.84
+			agent.positioning = 0.68
+
+	agent.pace = clampf(agent.pace + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
+	agent.passing = clampf(agent.passing + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
+	agent.finishing = clampf(agent.finishing + _rng.randf_range(-0.09, 0.09), 0.20, 0.96)
+	agent.positioning = clampf(agent.positioning + _rng.randf_range(-0.08, 0.08), 0.35, 0.96)
+
+
+func _reset_match_state() -> void:
+	home_score = 0
+	away_score = 0
+	match_time = 0.0
+	is_finished = false
+	_accumulator = 0.0
+	_tackle_cooldown = 0.0
+
+	_ball_pos = Vector2.ZERO
+	_ball_altitude = BALL_RADIUS
+	_ball_owner = -1
+	_ball_possession_team = -1
+	_ball_in_flight = false
+	_restart_active = false
+	_restart_kind = RestartKind.NONE
+	_restart_team = -1
+	_restart_timer = 0.0
+	_restart_holder = -1
+	_clear_flight()
+
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		agent.vel = Vector2.ZERO
+		agent.target = agent.pos
+		agent.state = AIState.GOALKEEPER_SAVE if agent.is_gk else AIState.SUPPORT
+		agent.state_timer = 0.0
+		agent.decision_timer = 0.0
+
+
+func _clear_flight() -> void:
+	_ball_in_flight = false
+	_flight_kind = ""
+	_flight_outcome = ""
+	_flight_from = Vector2.ZERO
+	_flight_to = Vector2.ZERO
+	_flight_start_height = BALL_RADIUS
+	_flight_target_height = BALL_RADIUS
+	_flight_arc = 0.0
+	_flight_curve = 0.0
+	_flight_elapsed = 0.0
+	_flight_duration = 1.0
+	_flight_receiver = -1
+	_flight_kicker = -1
+	_flight_team = -1
+	_flight_offside = false
+
+
+func set_simulation_speed(speed: float) -> void:
+	if speed <= 1.5:
+		simulation_speed = 1.0
+	elif speed <= 3.0:
+		simulation_speed = 2.0
+	else:
+		simulation_speed = 4.0
+
+
+func get_clock_text() -> String:
+	var total := int(floor(match_time))
+	var minutes := int(total / 60.0)
+	var seconds := total % 60
+	return "%d:%02d" % [minutes, seconds]
+
+
+func _physics_process(delta: float) -> void:
+	if not _initialized or is_finished:
+		return
+
+	_accumulator += minf(delta, 0.1) * simulation_speed
+	_accumulator = minf(_accumulator, TICK_SECONDS * float(MAX_TICKS_PER_FRAME))
+
+	var ticks := 0
+	while _accumulator >= TICK_SECONDS and ticks < MAX_TICKS_PER_FRAME and not is_finished:
+		_accumulator -= TICK_SECONDS
+		ticks += 1
+		_simulation_tick(TICK_SECONDS)
+
+
+func _simulation_tick(dt: float) -> void:
+	if is_finished:
+		return
+
+	match_time = minf(match_time + dt * MATCH_CLOCK_RATE, MATCH_DURATION)
+	if match_time >= MATCH_DURATION:
+		is_finished = true
+		_restart_active = false
+		_ball_in_flight = false
+		set_physics_process(false)
+		match_finished.emit()
+		return
+
+	if _tackle_cooldown > 0.0:
+		_tackle_cooldown = maxf(0.0, _tackle_cooldown - dt)
+
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.state_timer > 0.0:
+			agent.state_timer = maxf(0.0, agent.state_timer - dt)
+
+	if _restart_active:
+		_tick_restart(dt)
+	elif _ball_in_flight:
+		_tick_ball_flight(dt)
+	elif _ball_owner >= 0:
+		_tick_carrier(dt)
+
+	_update_agent_targets()
+	_move_agents(dt)
+
+	if _restart_active:
+		_ball_pos = _restart_spot
+		_ball_altitude = BALL_RADIUS
+	elif not _ball_in_flight and _ball_owner >= 0:
+		_attach_ball_to_owner()
+
+	_push_ball_visual()
+
+
+func _attack_dir(team: int) -> float:
+	return 1.0 if team == 0 else -1.0
+
+
+func _goal_kick_spot(team: int) -> Vector2:
+	return Vector2((-HALF_LENGTH + SIX_YARD_DEPTH) * _attack_dir(team), 0.0)
+
+
+func _agent_at(index: int) -> Agent:
+	if index < 0 or index >= _agents.size():
+		return null
+	return _agents[index]
+
+
+func _goalkeeper_index(team: int) -> int:
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team == team and agent.is_gk:
+			return i
+	return -1
+
+
+func _nearest_agent_to(pos: Vector2, team: int, exclude_gk: bool = false, exclude_index: int = -1) -> int:
+	var best := -1
+	var best_distance := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if team >= 0 and agent.team != team:
+			continue
+		if exclude_gk and agent.is_gk:
+			continue
+		if i == exclude_index:
+			continue
+		var distance := agent.pos.distance_squared_to(pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	return best
+
+
+func _nearest_opponent_distance(agent: Agent) -> float:
+	return _nearest_opponent_distance_to_position(agent.pos, 1 - agent.team)
+
+
+func _nearest_opponent_distance_to_position(pos: Vector2, opponent_team: int) -> float:
+	var best := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != opponent_team:
+			continue
+		var distance := agent.pos.distance_to(pos)
+		if distance < best:
+			best = distance
+	return best
+
+
+func _nearest_opponent_index_to_position(pos: Vector2, opponent_team: int) -> int:
+	var best := -1
+	var best_distance := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != opponent_team:
+			continue
+		var distance := agent.pos.distance_squared_to(pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	return best
+
+
+func _point_segment_distance(point: Vector2, segment_a: Vector2, segment_b: Vector2) -> float:
+	var ab := segment_b - segment_a
+	var length_squared := ab.length_squared()
+	if length_squared < 0.0001:
+		return point.distance_to(segment_a)
+	var t := clampf((point - segment_a).dot(ab) / length_squared, 0.0, 1.0)
+	return point.distance_to(segment_a + ab * t)
+
+
+func _closest_opponent_lane_distance(segment_a: Vector2, segment_b: Vector2, defending_team: int) -> float:
+	var best := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != defending_team:
+			continue
+		var distance := _point_segment_distance(agent.pos, segment_a, segment_b)
+		if distance < best:
+			best = distance
+	return best
+
+
+func _closest_opponent_on_lane(segment_a: Vector2, segment_b: Vector2, defending_team: int) -> int:
+	var best := -1
+	var best_distance := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != defending_team:
+			continue
+		var distance := _point_segment_distance(agent.pos, segment_a, segment_b)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	return best
+
+
+func _start_restart(kind: int, team: int, spot: Vector2, duration: float) -> void:
+	_restart_active = true
+	_restart_kind = kind
+	_restart_team = team
+	_restart_timer = maxf(duration, 0.1)
+
+	var clamped := Vector2(
+		clampf(spot.x, -HALF_LENGTH + 0.25, HALF_LENGTH - 0.25),
+		clampf(spot.y, -HALF_WIDTH + 0.25, HALF_WIDTH - 0.25)
+	)
+	if kind == RestartKind.KICKOFF:
+		clamped = Vector2.ZERO
+	elif kind == RestartKind.GOAL_KICK:
+		clamped = _goal_kick_spot(team)
+	elif kind == RestartKind.THROW_IN:
+		var side_sign := -1.0 if spot.y < 0.0 else 1.0
+		clamped = Vector2(
+			clampf(spot.x, -HALF_LENGTH + 1.5, HALF_LENGTH - 1.5),
+			side_sign * (HALF_WIDTH - 0.22)
+		)
+
+	_restart_spot = clamped
+	_restart_holder = _select_restart_holder(kind, team, _restart_spot)
+	_restart_holder_spot = _restart_holder_position(kind, team, _restart_spot)
+
+	_clear_flight()
+	_ball_owner = -1
+	_ball_possession_team = team
+	_ball_pos = _restart_spot
+	_ball_altitude = BALL_RADIUS
+
+	if _restart_holder >= 0:
+		var holder: Agent = _agents[_restart_holder]
+		holder.pos = _restart_holder_spot
+		holder.vel = Vector2.ZERO
+		holder.target = _restart_holder_spot
+		holder.state_timer = 0.0
+		holder.decision_timer = 0.0
+		holder.node.position = Vector3(holder.pos.x, 0.0, holder.pos.y)
+
+
+func _select_restart_holder(kind: int, team: int, spot: Vector2) -> int:
+	if kind == RestartKind.GOAL_KICK or kind == RestartKind.KEEPER_HOLD:
+		return _goalkeeper_index(team)
+	var index := _nearest_agent_to(spot, team, true)
+	if index < 0:
+		index = _nearest_agent_to(spot, team, false)
+	return index
+
+
+func _restart_holder_position(kind: int, team: int, spot: Vector2) -> Vector2:
+	if kind == RestartKind.THROW_IN:
+		var side_sign := -1.0 if spot.y < 0.0 else 1.0
+		return Vector2(spot.x, spot.y - side_sign * 0.55)
+	return spot - Vector2(_attack_dir(team) * 0.55, 0.0)
+
+
+func _tick_restart(dt: float) -> void:
+	_restart_timer -= dt
+	_ball_pos = _restart_spot
+	_ball_altitude = BALL_RADIUS
+	if _restart_timer > 0.0:
+		return
+
+	_restart_active = false
+	var kind := _restart_kind
+	_restart_kind = RestartKind.NONE
+	var holder := _agent_at(_restart_holder)
+	if holder == null:
+		return
+
+	holder.pos = _restart_holder_spot
+	_ball_owner = holder.index
+	_ball_possession_team = holder.team
+	_ball_pos = holder.pos
+	_ball_altitude = BALL_RADIUS
+	_execute_restart(kind, holder)
+
+
+func _execute_restart(kind: int, holder: Agent) -> void:
+	match kind:
+		RestartKind.KICKOFF:
+			_force_pass(holder, false, true)
+		RestartKind.THROW_IN:
+			_force_pass(holder, false, true)
+		RestartKind.GOAL_KICK:
+			_force_pass(holder, true, true)
+		RestartKind.OFFSIDE:
+			_force_pass(holder, false, false)
+		RestartKind.KEEPER_HOLD:
+			_force_pass(holder, false, false)
+		_:
+			_force_pass(holder, false, false)
+
+
+func _force_pass(agent: Agent, lofted: bool, no_offside: bool) -> void:
+	var receiver_index := _choose_forced_receiver(agent, lofted, no_offside)
+	if receiver_index < 0:
+		agent.state = AIState.SUPPORT
+		agent.decision_timer = 0.35
+		return
+	_ball_pos = agent.pos
+	_ball_altitude = BALL_RADIUS
+	_start_pass(agent, receiver_index, lofted, false, no_offside)
+
+
+func _choose_forced_receiver(agent: Agent, lofted: bool, no_offside: bool) -> int:
+	var best := -1
+	var best_score := -1.0e20
+	var dir := _attack_dir(agent.team)
+
+	for i in range(_agents.size()):
+		var other: Agent = _agents[i]
+		if other.team != agent.team or other.index == agent.index:
+			continue
+
+		var distance := agent.pos.distance_to(other.pos)
+		var score := 0.0
+		if agent.is_gk:
+			if other.is_gk:
+				score = -100.0
+			else:
+				score = (other.pos.x * dir) * 0.35 - absf(distance - 26.0) * 0.35
+				if other.role == "MID":
+					score += 2.0
+		else:
+			score = -distance
+			if other.is_gk:
+				score -= 8.0
+			if lofted:
+				score += 2.0 if distance > 18.0 else -1.0
+
+		if not no_offside and _is_offside(agent.team, agent.pos, other.pos):
+			score -= 25.0
+		if other.is_gk and not agent.is_gk:
+			score -= 4.0
+		if score > best_score:
+			best_score = score
+			best = other.index
+
+	return best
+
+
+func _tick_carrier(dt: float) -> void:
+	var carrier := _agent_at(_ball_owner)
+	if carrier == null:
+		return
+
+	var pressure := _nearest_opponent_distance(carrier)
+	if pressure < 1.25:
+		carrier.decision_timer = minf(carrier.decision_timer, 0.16)
+
+	carrier.decision_timer -= dt
+	if carrier.decision_timer <= 0.0:
+		_carrier_decide(carrier)
+
+	if _ball_owner < 0 or _ball_in_flight:
+		return
+	if _ball_owner != carrier.index:
+		return
+	if _tackle_cooldown <= 0.0:
+		_try_tackle(carrier)
+
+
+func _carrier_decide(agent: Agent) -> void:
+	var dir := _attack_dir(agent.team)
+	var goal_center := Vector2(dir * HALF_LENGTH, 0.0)
+	var distance_to_goal := agent.pos.distance_to(goal_center)
+	var pressure := _nearest_opponent_distance(agent)
+	var team_progress := agent.pos.x * dir
+
+	if agent.is_gk:
+		_force_pass(agent, false, false)
+		return
+
+	if team_progress > 17.0 and absf(agent.pos.y) > 15.0:
+		var cross_target := _find_teammate_in_box(agent)
+		if cross_target >= 0 and _rng.randf() < 0.58:
+			_start_pass(agent, cross_target, true, true, false)
+			return
+
+	var shoot_chance := 0.0
+	if distance_to_goal < 12.0:
+		shoot_chance = 0.64 + 0.30 * agent.finishing
+	elif distance_to_goal < 23.0:
+		shoot_chance = 0.24 + 0.34 * agent.finishing
+	elif distance_to_goal < 32.0:
+		if agent.role == "FWD":
+			shoot_chance = 0.07 + 0.17 * agent.finishing
+		else:
+			shoot_chance = 0.03 + 0.08 * agent.finishing
+	if pressure < 1.4:
+		shoot_chance += 0.05
+
+	if _rng.randf() < clampf(shoot_chance, 0.0, 0.95):
+		_attempt_shot(agent)
+		return
+
+	var pass_probability := 0.44 + (3.0 - minf(pressure, 3.0)) * 0.09 + 0.24 * agent.passing
+	if distance_to_goal < 24.0:
+		pass_probability -= 0.10
+	pass_probability = clampf(pass_probability, 0.25, 0.90)
+
+	if _rng.randf() < pass_probability:
+		var receiver_index := _choose_pass_receiver(agent, pressure)
+		if receiver_index >= 0:
+			_start_pass(agent, receiver_index, false, false, false)
+			return
+
+	agent.state = AIState.DRIBBLE
+	agent.decision_timer = _rng.randf_range(0.28, 0.62)
+
+
+func _choose_pass_receiver(agent: Agent, pressure: float) -> int:
+	var dir := _attack_dir(agent.team)
+	var own_progress := agent.pos.x * dir
+	var best := -1
+	var best_score := -1.0e20
+
+	for i in range(_agents.size()):
+		var other: Agent = _agents[i]
+		if other.team != agent.team or other.index == agent.index:
+			continue
+		if other.is_gk and pressure > 3.0:
+			continue
+
+		var distance := agent.pos.distance_to(other.pos)
+		if distance < 3.0 or distance > 44.0:
+			continue
+
+		var forward := (other.pos.x - agent.pos.x) * dir
+		var openness := minf(_nearest_opponent_distance_to_position(other.pos, 1 - agent.team), 7.0)
+		var lane := minf(_closest_opponent_lane_distance(agent.pos, other.pos, 1 - agent.team), 5.0)
+		var score := forward * 0.26 + openness * 0.60 + lane * 0.32
+		score += _rng.randf_range(-2.2, 2.2) - distance * 0.035
+
+		if other.is_gk:
+			score -= 4.0
+			if pressure < 2.2:
+				score += 3.0
+		if _is_offside(agent.team, agent.pos, other.pos):
+			score -= 9.0
+		if forward < -4.0 and own_progress > 10.0:
+			score -= 1.2
+		if other.role == "FWD" and (other.pos.x * dir) > 28.0 and own_progress > 10.0:
+			score += 1.5
+
+		if score > best_score:
+			best_score = score
+			best = other.index
+
+	return best
+
+
+func _find_teammate_in_box(carrier: Agent) -> int:
+	var dir := _attack_dir(carrier.team)
+	var goal_center := Vector2(dir * HALF_LENGTH, 0.0)
+	var best := -1
+	var best_score := -1.0e20
+
+	for i in range(_agents.size()):
+		var other: Agent = _agents[i]
+		if other.team != carrier.team or other.index == carrier.index or other.is_gk:
+			continue
+		if (other.pos.x * dir) < HALF_LENGTH - 22.0:
+			continue
+		if absf(other.pos.y) > 16.0:
+			continue
+		var score := -other.pos.distance_to(goal_center)
+		score -= _nearest_opponent_distance_to_position(other.pos, 1 - carrier.team) * 0.4
+		if score > best_score:
+			best_score = score
+			best = other.index
+
+	return best
+
+
+func _start_pass(passer: Agent, receiver_index: int, lofted: bool, cross: bool, no_offside: bool) -> void:
+	var receiver := _agent_at(receiver_index)
+	if receiver == null:
+		return
+
+	var dir := _attack_dir(passer.team)
+	var distance := passer.pos.distance_to(receiver.pos)
+	var offside := false
+	if not no_offside:
+		offside = _is_offside(passer.team, passer.pos, receiver.pos)
+
+	var target := receiver.pos + Vector2(dir * 0.8, 0.0)
+	if cross:
+		target = receiver.pos + Vector2(dir * 1.2, 0.0)
+	else:
+		var lead := clampf(distance / 22.0, 0.0, 1.0) * 0.45
+		target += receiver.vel * lead
+	target.x = clampf(target.x, -HALF_LENGTH + 0.9, HALF_LENGTH - 0.9)
+	target.y = clampf(target.y, -HALF_WIDTH + 0.9, HALF_WIDTH - 0.9)
+
+	var lane_gap := _closest_opponent_lane_distance(passer.pos, target, 1 - passer.team)
+	var pressure := _nearest_opponent_distance(passer)
+	var completion := 0.80 + 0.22 * passer.passing - 0.010 * distance
+	completion -= clampf(2.2 - lane_gap, 0.0, 2.2) * 0.11
+	completion -= clampf(2.0 - pressure, 0.0, 2.0) * 0.08
+	if cross:
+		completion -= 0.09
+	if lofted:
+		completion -= 0.03
+	completion = clampf(completion, 0.34, 0.96)
+
+	var outcome := "complete"
+	var flight_receiver := receiver_index
+
+	if _rng.randf() > completion:
+		if _rng.randf() < 0.24:
+			if (target.x * dir) > 18.0 and _rng.randf() < 0.45:
+				outcome = "out_goal"
+				var wide_sign := -1.0 if _rng.randf() < 0.5 else 1.0
+				target = Vector2(dir * HALF_LENGTH, wide_sign * _rng.randf_range(6.5, 20.0))
+			else:
+				outcome = "out_side"
+				var side_sign := -1.0 if _rng.randf() < 0.5 else 1.0
+				if absf(target.y) > 4.0:
+					side_sign = -1.0 if target.y < 0.0 else 1.0
+				var crossing_x := clampf(
+					lerpf(passer.pos.x, target.x, 0.70) + _rng.randf_range(-5.0, 5.0),
+					-HALF_LENGTH + 2.0,
+					HALF_LENGTH - 2.0
+				)
+				target = Vector2(crossing_x, side_sign * HALF_WIDTH)
+			flight_receiver = -1
+			offside = false
+		else:
+			outcome = "intercept"
+			var interceptor := _closest_opponent_on_lane(passer.pos, target, 1 - passer.team)
+			if interceptor < 0:
+				outcome = "out_side"
+				var fallback_sign := -1.0 if _rng.randf() < 0.5 else 1.0
+				if absf(target.y) > 4.0:
+					fallback_sign = -1.0 if target.y < 0.0 else 1.0
+				target = Vector2(
+					clampf(target.x, -HALF_LENGTH + 2.0, HALF_LENGTH - 2.0),
+					fallback_sign * HALF_WIDTH
+				)
+				flight_receiver = -1
+				offside = false
+			else:
+				flight_receiver = interceptor
+				var defender: Agent = _agents[interceptor]
+				target = Vector2(
+					clampf(defender.pos.x + defender.vel.x * 0.25 + _rng.randf_range(-0.6, 0.6), -HALF_LENGTH + 0.8, HALF_LENGTH - 0.8),
+					clampf(defender.pos.y + defender.vel.y * 0.25 + _rng.randf_range(-0.6, 0.6), -HALF_WIDTH + 0.8, HALF_WIDTH - 0.8)
+				)
+				offside = false
+
+	var flight_distance := passer.pos.distance_to(target)
+	var speed := 15.0 + 7.0 * passer.passing
+	if cross:
+		speed = 13.5 + 4.0 * passer.passing
+	elif lofted:
+		speed = 12.5 + 4.5 * passer.passing
+	var minimum_duration := 0.26
+	if lofted or cross:
+		minimum_duration = 0.75
+
+	_flight_kind = "cross" if cross else "pass"
+	_flight_outcome = outcome
+	_flight_from = passer.pos
+	_flight_to = target
+	_flight_start_height = BALL_RADIUS
+	_flight_target_height = BALL_RADIUS
+	_flight_arc = 0.035
+	_flight_curve = 0.0
+	if cross:
+		_flight_arc = 3.2 + _rng.randf_range(0.0, 0.7)
+		_flight_curve = _rng.randf_range(-0.7, 0.7)
+	elif lofted:
+		_flight_arc = 2.6 + _rng.randf_range(0.0, 0.6)
+		_flight_curve = _rng.randf_range(-0.7, 0.7)
+	_flight_elapsed = 0.0
+	_flight_duration = clampf(flight_distance / speed, minimum_duration, 2.4)
+	_flight_receiver = flight_receiver
+	_flight_kicker = passer.index
+	_flight_team = passer.team
+	_flight_offside = offside and outcome == "complete"
+
+	_ball_in_flight = true
+	_ball_owner = -1
+	_ball_possession_team = passer.team
+	_ball_pos = passer.pos
+	_ball_altitude = BALL_RADIUS
+
+	passer.state = AIState.PASS
+	passer.state_timer = 0.45
+	passer.decision_timer = 0.0
+
+
+func _attempt_shot(shooter: Agent) -> void:
+	var team := shooter.team
+	var dir := _attack_dir(team)
+	var goal_x := dir * HALF_LENGTH
+	var gk_index := _goalkeeper_index(1 - team)
+	var goalkeeper := _agent_at(gk_index)
+	var distance := shooter.pos.distance_to(Vector2(goal_x, 0.0))
+	var pressure := _nearest_opponent_distance(shooter)
+
+	var on_target_chance := 0.34 + 0.40 * shooter.finishing - distance * 0.007
+	on_target_chance -= clampf(2.0 - pressure, 0.0, 2.0) * 0.06
+	on_target_chance = clampf(on_target_chance, 0.16, 0.90)
+
+	var outcome := "miss"
+	var target_x := goal_x + dir * 0.55
+	var target_z := 0.0
+	var target_height := BALL_RADIUS + 0.9
+
+	if _rng.randf() < on_target_chance:
+		var side := -1.0 if _rng.randf() < 0.5 else 1.0
+		target_z = side * _rng.randf_range(0.9, 2.9)
+		target_height = BALL_RADIUS + _rng.randf_range(0.10, 1.65)
+
+		var keeper_positioning := 0.5
+		if goalkeeper != null:
+			keeper_positioning = goalkeeper.positioning
+		var corner_factor := absf(target_z) / GOAL_HALF_WIDTH
+		var save_chance := 0.30 + 0.45 * keeper_positioning - 0.22 * shooter.finishing
+		save_chance -= 0.16 * corner_factor
+		save_chance += distance * 0.005
+		save_chance = clampf(save_chance, 0.06, 0.85)
+
+		if _rng.randf() < save_chance:
+			outcome = "save"
+			target_x = goal_x - dir * 0.45
+		else:
+			outcome = "goal"
+			target_x = goal_x + dir * 0.85
+	else:
+		if _rng.randf() < 0.62:
+			var wide_side := -1.0 if _rng.randf() < 0.5 else 1.0
+			target_z = wide_side * _rng.randf_range(GOAL_HALF_WIDTH + 0.45, GOAL_HALF_WIDTH + 2.8)
+			target_height = BALL_RADIUS + _rng.randf_range(0.2, 1.2)
+		else:
+			target_z = _rng.randf_range(-2.8, 2.8)
+			target_height = BALL_RADIUS + GOAL_HEIGHT + _rng.randf_range(0.35, 1.0)
+
+	var target := Vector2(target_x, target_z)
+	var flight_distance := shooter.pos.distance_to(target)
+	var shot_speed := 21.0 + 8.0 * shooter.finishing + _rng.randf_range(-1.0, 1.0)
+
+	_flight_kind = "shot"
+	_flight_outcome = outcome
+	_flight_from = shooter.pos
+	_flight_to = target
+	_flight_start_height = BALL_RADIUS
+	_flight_target_height = target_height
+	_flight_arc = 0.0
+	_flight_curve = _rng.randf_range(-2.3, 2.3) * (0.35 + 0.65 * shooter.finishing)
+	_flight_elapsed = 0.0
+	_flight_duration = clampf(flight_distance / shot_speed, 0.24, 1.25)
+	_flight_receiver = -1
+	_flight_kicker = shooter.index
+	_flight_team = team
+	_flight_offside = false
+
+	_ball_in_flight = true
+	_ball_owner = -1
+	_ball_possession_team = team
+	_ball_pos = shooter.pos
+	_ball_altitude = BALL_RADIUS
+
+	shooter.state = AIState.SHOOT
+	shooter.state_timer = 0.55
+	shooter.decision_timer = 0.0
+
+
+func _try_tackle(carrier: Agent) -> void:
+	var best := -1
+	var best_distance := 1.0e20
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team == carrier.team or agent.is_gk:
+			continue
+		var distance := agent.pos.distance_to(carrier.pos)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+
+	if best < 0 or best_distance > 1.35:
+		return
+
+	var defender: Agent = _agents[best]
+	_tackle_cooldown = 0.65
+	var tackle_chance := 0.25 + 0.45 * defender.positioning + 0.15 * defender.pace
+	tackle_chance -= 0.35 * carrier.pace + 0.18 * carrier.positioning
+	tackle_chance = clampf(tackle_chance, 0.10, 0.72)
+
+	if _rng.randf() < tackle_chance:
+		_give_ball_to(best)
+		_tackle_cooldown = 1.0
+
+
+func _give_ball_to(index: int) -> void:
+	var agent := _agent_at(index)
+	if agent == null:
+		return
+
+	_ball_owner = index
+	_ball_in_flight = false
+	_ball_possession_team = agent.team
+
+	agent.state = AIState.DRIBBLE
+	agent.state_timer = 0.0
+	var dir := _attack_dir(agent.team)
+	var distance_to_goal := agent.pos.distance_to(Vector2(dir * HALF_LENGTH, 0.0))
+	agent.decision_timer = _rng.randf_range(0.28, 0.75)
+	if distance_to_goal < 20.0:
+		agent.decision_timer = minf(agent.decision_timer, 0.30)
+	if agent.is_gk:
+		agent.decision_timer = 0.6
+
+	_attach_ball_to_owner()
+
+
+func _attach_ball_to_owner() -> void:
+	var carrier := _agent_at(_ball_owner)
+	if carrier == null:
+		return
+	var facing := carrier.vel
+	if facing.length_squared() < 0.2:
+		facing = Vector2(_attack_dir(carrier.team), 0.0)
+	else:
+		facing = facing.normalized()
+
+	_ball_pos = carrier.pos + facing * 0.48
+	_ball_pos.x = clampf(_ball_pos.x, -HALF_LENGTH + 0.3, HALF_LENGTH - 0.3)
+	_ball_pos.y = clampf(_ball_pos.y, -HALF_WIDTH + 0.3, HALF_WIDTH - 0.3)
+	_ball_altitude = BALL_RADIUS
+
+
+func _tick_ball_flight(dt: float) -> void:
+	_flight_elapsed += dt
+	var t := clampf(_flight_elapsed / maxf(_flight_duration, 0.05), 0.0, 1.0)
+
+	var horizontal := _flight_from.lerp(_flight_to, t)
+	var travel := _flight_to - _flight_from
+	if absf(_flight_curve) > 0.001 and travel.length_squared() > 0.01:
+		var perpendicular := Vector2(-travel.y, travel.x).normalized()
+		horizontal += perpendicular * (sin(t * PI) * _flight_curve)
+
+	var height := lerpf(_flight_start_height, _flight_target_height, t)
+	height += _flight_arc * 4.0 * t * (1.0 - t)
+
+	_ball_pos = horizontal
+	_ball_altitude = maxf(height, BALL_RADIUS)
+
+	if t >= 1.0:
+		_resolve_flight()
+
+
+func _resolve_flight() -> void:
+	var kind := _flight_kind
+	var outcome := _flight_outcome
+	var receiver_index := _flight_receiver
+	var team := _flight_team
+	var offside := _flight_offside
+	var kicker := _flight_kicker
+	var landing := _flight_to
+
+	_clear_flight()
+
+	if kind == "shot":
+		_resolve_shot(outcome, team, kicker)
+		return
+
+	if outcome == "complete":
+		if receiver_index < 0:
+			receiver_index = _nearest_agent_to(landing, team, false)
+		var receiver := _agent_at(receiver_index)
+		if receiver == null:
+			_start_restart(RestartKind.THROW_IN, 1 - team, landing, 0.9)
+			return
+		if offside:
+			_start_restart(RestartKind.OFFSIDE, 1 - team, receiver.pos, 0.9)
+			return
+		_give_ball_to(receiver_index)
+		if kind == "cross":
+			receiver.decision_timer = 0.06
+		return
+
+	if outcome == "intercept":
+		if receiver_index < 0 or _agents[receiver_index].team == team:
+			receiver_index = _nearest_agent_to(landing, 1 - team, false)
+		if receiver_index >= 0:
+			_give_ball_to(receiver_index)
+		else:
+			_start_restart(RestartKind.THROW_IN, 1 - team, landing, 0.9)
+		return
+
+	if outcome == "out_side":
+		_start_restart(RestartKind.THROW_IN, 1 - team, _ball_pos, 0.9)
+		return
+
+	if outcome == "out_goal":
+		var defending_team := 1 - team
+		_start_restart(RestartKind.GOAL_KICK, defending_team, _goal_kick_spot(defending_team), 1.0)
+		return
+
+	var fallback := _nearest_agent_to(_ball_pos, -1, false)
+	if fallback >= 0:
+		_give_ball_to(fallback)
+
+
+func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
+	var defending_team := 1 - team
+	var gk_index := _goalkeeper_index(defending_team)
+
+	if outcome == "goal":
+		if team == 0:
+			home_score += 1
+		else:
+			away_score += 1
+		goal_scored.emit(team)
+		_start_restart(RestartKind.KICKOFF, defending_team, Vector2.ZERO, 1.4)
+	elif outcome == "save":
+		var keeper := _agent_at(gk_index)
+		if keeper != null:
+			var hold_spot := keeper.pos + Vector2(_attack_dir(defending_team) * 0.45, 0.0)
+			_start_restart(RestartKind.KEEPER_HOLD, defending_team, hold_spot, 0.85)
+		else:
+			_start_restart(RestartKind.GOAL_KICK, defending_team, _goal_kick_spot(defending_team), 1.0)
+	else:
+		_start_restart(RestartKind.GOAL_KICK, defending_team, _goal_kick_spot(defending_team), 1.0)
+
+
+func _is_offside(attacking_team: int, passer_pos: Vector2, receiver_pos: Vector2) -> bool:
+	var dir := _attack_dir(attacking_team)
+	var receiver_progress := receiver_pos.x * dir
+	if receiver_progress <= 0.25:
+		return false
+	var ball_progress := _ball_pos.x * dir
+	if receiver_progress <= ball_progress + 0.10:
+		return false
+	var offside_line := maxf(maxf(ball_progress, _second_last_defender_line(attacking_team)), 0.0)
+	return receiver_progress > offside_line + 0.25
+
+
+func _second_last_defender_line(attacking_team: int) -> float:
+	var dir := _attack_dir(attacking_team)
+	var defender_positions: Array[float] = []
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != attacking_team:
+			defender_positions.append(agent.pos.x * dir)
+	defender_positions.sort()
+	if defender_positions.size() < 2:
+		return 0.0
+	return defender_positions[defender_positions.size() - 2]
+
+
+func _update_agent_targets() -> void:
+	var attacking_team := _possession_team_for_shape()
+	var press_target := _ball_pos
+	if _ball_in_flight:
+		press_target = _ball_pos if _flight_kind == "shot" else _flight_to
+	elif _ball_owner >= 0:
+		press_target = _agents[_ball_owner].pos
+
+	var press_sets := {}
+	if not _restart_active:
+		for team in [0, 1]:
+			if team != attacking_team:
+				press_sets[team] = _choose_pressers(team, press_target)
+
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+
+		if _restart_active:
+			if agent.is_gk:
+				_assign_state(agent, AIState.GOALKEEPER_SAVE, true)
+				agent.target = _goalkeeper_target(agent)
+			elif i == _restart_holder:
+				var holder_state := AIState.PASS
+				if _restart_kind == RestartKind.KEEPER_HOLD:
+					holder_state = AIState.GOALKEEPER_SAVE
+				_assign_state(agent, holder_state, true)
+				agent.target = _restart_holder_spot
+			else:
+				var attacking := agent.team == _restart_team and _restart_kind == RestartKind.THROW_IN
+				if agent.team != _restart_team and _restart_kind == RestartKind.THROW_IN:
+					_assign_state(agent, AIState.PRESS, false)
+				else:
+					_assign_state(agent, AIState.SUPPORT, false)
+				agent.target = _formation_target(agent, attacking)
+			continue
+
+		if agent.is_gk:
+			_assign_state(agent, AIState.GOALKEEPER_SAVE, true)
+			agent.target = _goalkeeper_target(agent)
+			continue
+
+		if i == _ball_owner:
+			_assign_state(agent, AIState.DRIBBLE, true)
+			agent.target = _dribble_target(agent)
+			continue
+
+		if agent.team == attacking_team:
+			var support_target := _formation_target(agent, true)
+			if _ball_in_flight and _flight_team == agent.team and _flight_receiver == i:
+				support_target = _flight_to
+			elif _ball_in_flight and _flight_kind == "shot" and _flight_team == agent.team:
+				var box_point := Vector2(
+					_attack_dir(agent.team) * (HALF_LENGTH - 8.0),
+					clampf(agent.pos.y * 0.5, -10.0, 10.0)
+				)
+				support_target = support_target.lerp(box_point, 0.25)
+			agent.target = support_target
+			_assign_state(agent, AIState.SUPPORT, false)
+			continue
+
+		var press_list: Array = press_sets.get(agent.team, [])
+		var rank := press_list.find(i)
+		if rank >= 0:
+			var press_point := press_target
+			if rank > 0:
+				press_point += Vector2(0.0, 0.9 if i % 2 == 0 else -0.9)
+				press_point = press_point.lerp(
+					Vector2(-_attack_dir(agent.team) * HALF_LENGTH, 0.0),
+					0.10
+				)
+			agent.target = press_point
+			_assign_state(agent, AIState.PRESS, false)
+		else:
+			var shape_target := _formation_target(agent, false)
+			if _ball_in_flight and _flight_team != agent.team and _flight_receiver == i:
+				shape_target = _flight_to
+			agent.target = shape_target
+			_assign_state(agent, AIState.SUPPORT, false)
+
+
+func _assign_state(agent: Agent, new_state: int, force: bool) -> void:
+	if not force and agent.state_timer > 0.0:
+		if agent.state == AIState.PASS or agent.state == AIState.SHOOT:
+			return
+	agent.state = new_state
+
+
+func _possession_team_for_shape() -> int:
+	if _restart_active:
+		return _restart_team
+	if _ball_in_flight:
+		return _flight_team
+	if _ball_owner >= 0:
+		return _agents[_ball_owner].team
+	return _ball_possession_team
+
+
+func _choose_pressers(team: int, target: Vector2) -> Array:
+	var dir := _attack_dir(team)
+	var ball_progress := _ball_pos.x * dir
+
+	var count := 1
+	if ball_progress < 8.0:
+		count = 2
+	if ball_progress < -22.0:
+		count = 3
+	if ball_progress < -36.0:
+		count = 4
+	if _ball_in_flight and _flight_team != team:
+		count += 1
+	count = clampi(count, 1, 4)
+
+	var candidates: Array = []
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != team or agent.is_gk:
+			continue
+		var key := agent.pos.distance_to(target) - agent.positioning * 1.8
+		candidates.append([key, i])
+
+	candidates.sort_custom(func(a, b): return a[0] < b[0])
+
+	var result: Array = []
+	for k in range(mini(count, candidates.size())):
+		result.append(candidates[k][1])
+	return result
+
+
+func _formation_target(agent: Agent, attacking: bool) -> Vector2:
+	if agent.is_gk:
+		return _goalkeeper_target(agent)
+
+	var dir := _attack_dir(agent.team)
+	var ball_progress := _ball_pos.x * dir
+	var target_progress := 0.0
+
+	if attacking:
+		match agent.role:
+			"DEF":
+				target_progress = agent.base_x * 0.45 + clampf(ball_progress * 0.50, -24.0, 24.0) + 8.0
+			"MID":
+				target_progress = agent.base_x * 0.50 + ball_progress * 0.45 + 11.0
+			_:
+				target_progress = clampf(ball_progress + 7.0, -6.0, 46.0)
+	else:
+		match agent.role:
+			"DEF":
+				target_progress = agent.base_x + ball_progress * 0.40
+			"MID":
+				target_progress = agent.base_x + ball_progress * 0.35 - 2.0
+			_:
+				target_progress = agent.base_x + ball_progress * 0.18 - 2.0
+
+	target_progress = clampf(target_progress, -47.0, 47.0)
+
+	var width_scale := 0.86 if attacking else 0.70
+	if absf(agent.base_z) >= 19.0:
+		width_scale = 0.95 if attacking else 0.86
+	var target_lateral := agent.base_z * width_scale
+	target_lateral += _ball_pos.y * (0.20 if attacking else 0.24)
+	target_lateral = clampf(target_lateral, -30.5, 30.5)
+
+	return Vector2(target_progress * dir, target_lateral)
+
+
+func _goalkeeper_target(agent: Agent) -> Vector2:
+	var dir := _attack_dir(agent.team)
+	var own_goal := Vector2(-dir * HALF_LENGTH, 0.0)
+
+	if _ball_in_flight and _flight_kind == "shot" and _flight_team != agent.team:
+		return Vector2(own_goal.x + dir * 0.55, clampf(_flight_to.y, -3.3, 3.3))
+
+	var distance_to_goal := _ball_pos.distance_to(own_goal)
+	var advance := clampf(2.2 + (22.0 - distance_to_goal) * 0.12, 2.2, 7.0)
+	if _ball_owner >= 0 and _agents[_ball_owner].team != agent.team and distance_to_goal < 14.0:
+		advance = clampf(advance + 3.0, 2.2, 10.0)
+	var target_lateral := clampf(_ball_pos.y * 0.30, -3.4, 3.4)
+	return Vector2(own_goal.x + dir * advance, target_lateral)
+
+
+func _dribble_target(agent: Agent) -> Vector2:
+	var dir := _attack_dir(agent.team)
+	var goal := Vector2(dir * (HALF_LENGTH - 1.5), 0.0)
+	var to_goal := goal - agent.pos
+	var distance := to_goal.length()
+	if distance < 0.01:
+		return agent.pos
+
+	var target := agent.pos + (to_goal / distance) * 8.0
+	var opponent_index := _nearest_opponent_index_to_position(agent.pos, 1 - agent.team)
+	if opponent_index >= 0:
+		var opponent: Agent = _agents[opponent_index]
+		var to_opponent := opponent.pos - agent.pos
+		if to_opponent.length() < 6.0:
+			var side := Vector2(-to_opponent.y, to_opponent.x).normalized()
+			if side.dot(to_goal) < 0.0:
+				side = -side
+			target += side * clampf(6.0 - to_opponent.length(), 0.0, 4.0) * 1.2
+			target -= to_opponent.normalized() * 0.8
+
+	if distance < 24.0:
+		var shooting_point := Vector2(
+			dir * (HALF_LENGTH - 6.0),
+			clampf(agent.pos.y * 0.6, -8.0, 8.0)
+		)
+		target = target.lerp(shooting_point, 0.5)
+
+	target.x = clampf(target.x, -HALF_LENGTH + 1.5, HALF_LENGTH - 1.5)
+	target.y = clampf(target.y, -HALF_WIDTH + 1.5, HALF_WIDTH - 1.5)
+	return target
+
+
+func _agent_max_speed(agent: Agent) -> float:
+	if agent.is_gk:
+		if _ball_in_flight and _flight_kind == "shot" and _flight_team != agent.team:
+			return 7.2 + 1.8 * agent.pace
+		return 4.0 + 2.0 * agent.pace
+	if _ball_owner == agent.index:
+		return 4.9 + 2.3 * agent.pace
+	if agent.state == AIState.PRESS:
+		return 5.0 + 2.7 * agent.pace
+	if _ball_in_flight and _flight_receiver == agent.index:
+		return 5.2 + 2.5 * agent.pace
+	return 4.2 + 2.3 * agent.pace
+
+
+func _move_agents(dt: float) -> void:
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		var max_speed := _agent_max_speed(agent)
+		var desired := Vector2.ZERO
+
+		if not (_restart_active and i == _restart_holder):
+			var to_target := agent.target - agent.pos
+			var distance := to_target.length()
+			if distance > 0.12:
+				var speed_scale := clampf(distance / 1.2, 0.0, 1.0)
+				desired = (to_target / distance) * max_speed * speed_scale
+
+			for j in range(_agents.size()):
+				if j == i:
+					continue
+				var other: Agent = _agents[j]
+				var offset := agent.pos - other.pos
+				var offset_length := offset.length()
+				if offset_length > 0.001 and offset_length < PLAYER_SEPARATION:
+					desired += (offset / offset_length) * (PLAYER_SEPARATION - offset_length) * 2.4
+
+			if desired.length() > max_speed:
+				desired = desired.normalized() * max_speed
+
+		var blend := clampf(10.0 * dt, 0.0, 1.0)
+		agent.vel = agent.vel.lerp(desired, blend)
+		if agent.vel.length_squared() < 0.001:
+			agent.vel = Vector2.ZERO
+
+		agent.pos += agent.vel * dt
+		agent.pos.x = clampf(agent.pos.x, -HALF_LENGTH + 0.7, HALF_LENGTH - 0.7)
+		agent.pos.y = clampf(agent.pos.y, -HALF_WIDTH + 0.7, HALF_WIDTH - 0.7)
+		agent.node.position = Vector3(agent.pos.x, 0.0, agent.pos.y)
+
+		var face := agent.vel
+		if face.length_squared() < 0.04:
+			if _ball_owner == i:
+				face = Vector2(_attack_dir(agent.team), 0.0)
+			else:
+				face = _ball_pos - agent.pos
+		if face.length_squared() > 0.0001:
+			agent.node.rotation.y = atan2(face.x, face.y)
+
+
+func _push_ball_visual() -> void:
+	if _football == null:
+		return
+	if _football.has_method("set_simulated_position"):
+		_football.set_simulated_position(_ball_pos, _ball_altitude)
+	else:
+		_football.position = Vector3(_ball_pos.x, _ball_altitude, _ball_pos.y)

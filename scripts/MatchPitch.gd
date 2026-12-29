@@ -2,6 +2,7 @@ extends Node3D
 
 const BALL_SCRIPT = preload("res://scripts/MatchBall.gd")
 const CAMERA_SCRIPT = preload("res://scripts/BroadcastCamera.gd")
+const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -22,6 +23,8 @@ const LINE_WIDTH := 0.12
 
 var football
 var broadcast_camera
+var simulation
+var _player_nodes: Array = []
 
 var _line_material: StandardMaterial3D
 var _goal_frame_material: StandardMaterial3D
@@ -43,9 +46,7 @@ func _ready() -> void:
 	_build_ball()
 	_build_camera()
 	_build_camera_controls()
-
-	if football != null:
-		football.drop_from_height(2.6)
+	_start_simulation()
 
 
 func _build_environment() -> void:
@@ -416,6 +417,7 @@ func _build_single_goal(goal: Node3D, side: float) -> void:
 
 
 func _build_players() -> void:
+	_player_nodes.clear()
 	var players_root := Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)
@@ -478,6 +480,7 @@ func _build_players() -> void:
 		player.position = Vector3(home_layout[index].x, 0.0, home_layout[index].y)
 		player.rotation.y = PI * 0.5
 		players_root.add_child(player)
+		_player_nodes.append(player)
 
 	for away_index in range(away_layout.size()):
 		var away_number := away_index + 1
@@ -498,6 +501,16 @@ func _build_players() -> void:
 		)
 		away_player.rotation.y = -PI * 0.5
 		players_root.add_child(away_player)
+		_player_nodes.append(away_player)
+
+
+func _start_simulation() -> void:
+	if football == null or _player_nodes.size() != 22:
+		return
+	simulation = SIMULATOR_SCRIPT.new()
+	simulation.name = "MatchSimulator"
+	add_child(simulation)
+	simulation.setup(_player_nodes, football)
 
 
 func _build_player(

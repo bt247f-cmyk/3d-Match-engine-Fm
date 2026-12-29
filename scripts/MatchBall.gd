@@ -92,6 +92,13 @@ func drop_from_height(start_height: float, start_velocity: float = 0.0) -> void:
 	_update_visuals()
 
 
+func set_simulated_position(horizontal_position: Vector2, center_height: float) -> void:
+	position.x = horizontal_position.x
+	position.z = horizontal_position.y
+	altitude = maxf(center_height - RADIUS, 0.0)
+	_update_visuals()
+
+
 func _physics_process(delta: float) -> void:
 	if not _is_bouncing:
 		set_physics_process(false)

@@ -40,8 +40,8 @@ jobs:
       - name: Run main scene smoke test
         run: |
           set -euo pipefail
-          "$GODOT_BIN" --headless --path . --quit-after 30 2>&1 | tee /tmp/godot-run.log
-          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Node not found|Invalid call|Invalid access" /tmp/godot-run.log; then
-            echo "Godot reported errors while starting the main scene."
+          "$GODOT_BIN" --headless --fixed-fps 60 --path . --quit-after 1200 2>&1 | tee /tmp/godot-run.log
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Node not found|Invalid call|Invalid access|Nonexistent function|Cannot call method|Invalid operands" /tmp/godot-run.log; then
+            echo "Godot reported errors while running the match simulation."
             exit 1
           fi
