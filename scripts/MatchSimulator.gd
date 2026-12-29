@@ -135,10 +135,10 @@ func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
 func _home_slots() -> Array:
 	return [
 		{"role": "GK", "x": -49.0, "z": 0.0},
-		{"role": "DEF", "x": -36.0, "z": -24.0},
-		{"role": "DEF", "x": -37.0, "z": -8.0},
-		{"role": "DEF", "x": -37.0, "z": 8.0},
-		{"role": "DEF", "x": -36.0, "z": 24.0},
+		{"role": "DEF", "x": -32.0, "z": -24.0},
+		{"role": "DEF", "x": -33.0, "z": -8.0},
+		{"role": "DEF", "x": -33.0, "z": 8.0},
+		{"role": "DEF", "x": -32.0, "z": 24.0},
 		{"role": "MID", "x": -18.0, "z": -14.0},
 		{"role": "MID", "x": -21.0, "z": 0.0},
 		{"role": "MID", "x": -18.0, "z": 14.0},
@@ -151,10 +151,10 @@ func _home_slots() -> Array:
 func _away_slots() -> Array:
 	return [
 		{"role": "GK", "x": -49.0, "z": 0.0},
-		{"role": "DEF", "x": -36.0, "z": 24.0},
-		{"role": "DEF", "x": -37.0, "z": 8.0},
-		{"role": "DEF", "x": -37.0, "z": -8.0},
-		{"role": "DEF", "x": -36.0, "z": -24.0},
+		{"role": "DEF", "x": -32.0, "z": 24.0},
+		{"role": "DEF", "x": -33.0, "z": 8.0},
+		{"role": "DEF", "x": -33.0, "z": -8.0},
+		{"role": "DEF", "x": -32.0, "z": -24.0},
 		{"role": "MID", "x": -18.0, "z": 24.0},
 		{"role": "MID", "x": -19.0, "z": 8.0},
 		{"role": "MID", "x": -19.0, "z": -8.0},
@@ -592,11 +592,11 @@ func _carrier_decide(agent: Agent) -> void:
 
 	if team_progress > 18.0:
 		var offside_runner := _find_offside_runner(agent)
-		if offside_runner >= 0 and _rng.randf() < 0.18:
+		if offside_runner >= 0 and _rng.randf() < 0.22:
 			_start_pass(agent, offside_runner, false, false, false)
 			return
 
-	if team_progress > 12.0 and absf(agent.pos.y) > 13.0:
+	if team_progress > 12.0 and absf(agent.pos.y) > 11.0:
 		var cross_target := _find_teammate_in_box(agent)
 		if cross_target >= 0 and _rng.randf() < 0.70:
 			_start_pass(agent, cross_target, true, true, false)
