@@ -2,6 +2,7 @@ extends CanvasLayer
 
 signal kick_off_requested(config: Dictionary)
 signal season_requested()
+signal shootout_requested(config: Dictionary)
 
 const DEFAULT_SAVE_PATH := "user://match_setup.cfg"
 const SAVE_SECTION := "match_setup"
@@ -192,6 +193,11 @@ func _build_interface() -> void:
 	season_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	season_button.pressed.connect(_on_season_mode_pressed)
 	content.add_child(season_button)
+
+	var shootout_button := _make_button("Penalty Shootout", "PenaltyShootoutButton", 13, Vector2(0.0, 42.0))
+	shootout_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shootout_button.pressed.connect(_on_shootout_pressed)
+	content.add_child(shootout_button)
 
 
 func _build_team_card(team: int) -> PanelContainer:
@@ -463,6 +469,14 @@ func _on_kick_off_pressed() -> void:
 
 func _on_season_mode_pressed() -> void:
 	season_requested.emit()
+
+
+func _on_shootout_pressed() -> void:
+	var config := get_current_config()
+	_name_edits[0].text = String(config["home_name"])
+	_name_edits[1].text = String(config["away_name"])
+	save_config(config)
+	shootout_requested.emit(config)
 
 
 func get_current_config() -> Dictionary:

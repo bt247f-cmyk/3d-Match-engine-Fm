@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 signal return_to_season_requested
+signal penalty_shootout_requested
 
 const SHOT_MAP_SCRIPT = preload("res://scripts/ShotMapView.gd")
 const ANALYSIS_SCENE = preload("res://scenes/MatchAnalysis.tscn")
@@ -55,6 +56,7 @@ var _summary_away_shots: Label
 var _summary_home_scorers: Label
 var _summary_away_scorers: Label
 var _return_to_season_button: Button
+var _shootout_button: Button
 var _season_mode := false
 var _analysis_screen
 
@@ -673,9 +675,9 @@ func _build_summary_overlay(root: Control) -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -150.0
-	panel.offset_top = -168.0
+	panel.offset_top = -200.0
 	panel.offset_right = 150.0
-	panel.offset_bottom = 168.0
+	panel.offset_bottom = 200.0
 	panel.add_theme_stylebox_override(
 		"panel",
 		_make_panel_style(
@@ -792,6 +794,13 @@ func _build_summary_overlay(root: Control) -> void:
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	restart_button.pressed.connect(_on_restart_pressed)
 	action_row.add_child(restart_button)
+
+	_shootout_button = _make_button("Penalty Shootout", "FullTimeShootoutButton", 14, Vector2(0.0, 44.0))
+	_shootout_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shootout_button.visible = false
+	_style_toggle_button(_shootout_button, true)
+	_shootout_button.pressed.connect(_on_shootout_pressed)
+	layout.add_child(_shootout_button)
 
 
 func _add_summary_stat_row(parent: Control, title_text: String) -> Array:
@@ -1200,6 +1209,11 @@ func _on_return_to_season_pressed() -> void:
 	return_to_season_requested.emit()
 
 
+func _on_shootout_pressed() -> void:
+	_close_analysis()
+	penalty_shootout_requested.emit()
+
+
 func _on_analysis_pressed() -> void:
 	if _simulation == null:
 		return
@@ -1437,6 +1451,10 @@ func _update_summary() -> void:
 	_summary_away_shots.text = str(_get_shot_count(1))
 	_summary_home_scorers.text = _format_scorers(0)
 	_summary_away_scorers.text = _format_scorers(1)
+	var home_score := int(_simulation.home_score)
+	var away_score := int(_simulation.away_score)
+	if _shootout_button != null:
+		_shootout_button.visible = home_score == away_score
 
 
 func _get_possession_percent(team: int) -> int:

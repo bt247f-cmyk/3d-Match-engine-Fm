@@ -659,12 +659,38 @@ func _show_setup_screen() -> void:
 	add_child(_setup_screen)
 	_setup_screen.kick_off_requested.connect(_on_kick_off_requested)
 	_setup_screen.season_requested.connect(_on_season_requested)
+	_setup_screen.shootout_requested.connect(_on_shootout_requested)
 
 
 func _on_season_requested() -> void:
 	var tree := get_tree()
 	if tree != null:
 		tree.change_scene_to_file("res://scenes/SeasonHub.tscn")
+
+
+func _on_shootout_requested(config: Dictionary) -> void:
+	_launch_shootout(config)
+
+
+func _on_penalty_shootout_requested() -> void:
+	_launch_shootout(_build_shootout_config())
+
+
+func _build_shootout_config() -> Dictionary:
+	return {
+		"home_name": _home_team_name,
+		"away_name": _away_team_name,
+		"home_color": "#" + _home_shirt_color.to_html(false),
+		"away_color": "#" + _away_shirt_color.to_html(false),
+	}
+
+
+func _launch_shootout(config: Dictionary) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	tree.set_meta("penalty_shootout_config", config.duplicate(true))
+	tree.change_scene_to_file("res://scenes/PenaltyShootout.tscn")
 
 
 func _on_kick_off_requested(config: Dictionary) -> void:
@@ -705,6 +731,9 @@ func _start_match_from_config(config: Dictionary, season_mode: bool) -> void:
 		if not simulation.match_finished.is_connected(_on_season_match_finished):
 			simulation.match_finished.connect(_on_season_match_finished)
 	_build_hud()
+	if match_hud != null:
+		if not match_hud.penalty_shootout_requested.is_connected(_on_penalty_shootout_requested):
+			match_hud.penalty_shootout_requested.connect(_on_penalty_shootout_requested)
 	if _season_mode and match_hud != null:
 		if not match_hud.return_to_season_requested.is_connected(_on_return_to_season_requested):
 			match_hud.return_to_season_requested.connect(_on_return_to_season_requested)
