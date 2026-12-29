@@ -19,6 +19,14 @@ const GOAL_HEIGHT := 2.44
 const SIX_YARD_DEPTH := 5.5
 const BALL_RADIUS := 0.22
 const PLAYER_SEPARATION := 1.15
+const MAX_SUBSTITUTIONS := 3
+const FATIGUE_BASE_RATE := 0.0015
+const FATIGUE_SPRINT_RATE := 0.0045
+const FATIGUE_SPEED_PENALTY := 0.22
+
+const FORMATION_NAMES := ["4-3-3", "4-4-2", "3-5-2", "4-2-3-1"]
+const DEFAULT_FORMATIONS := ["4-3-3", "4-4-2"]
+const PRESSING_NAMES := ["low", "balanced", "high"]
 
 var home_score := 0
 var away_score := 0
@@ -33,6 +41,11 @@ var _initialized := false
 var _agents: Array = []
 var _possession_time := [0.0, 0.0]
 var _goalscorers: Array = []
+var _team_formations: Array[String] = ["4-3-3", "4-4-2"]
+var _team_pressing: Array[String] = ["balanced", "balanced"]
+var _substitutions_used := [0, 0]
+var _bench: Array = [[], []]
+var _starting_lineups: Array = [[], []]
 var _football
 var _rng := RandomNumberGenerator.new()
 var _accumulator := 0.0
@@ -87,6 +100,7 @@ class Agent:
 	var state_timer := 0.0
 	var decision_timer := 0.0
 	var is_gk := false
+	var fatigue := 0.0
 
 
 func _ready() -> void:
@@ -97,6 +111,15 @@ func _ready() -> void:
 func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
 	_football = ball_node
 	_agents.clear()
+	_starting_lineups = [[], []]
+	_bench = [[], []]
+	_team_formations[0] = String(DEFAULT_FORMATIONS[0])
+	_team_formations[1] = String(DEFAULT_FORMATIONS[1])
+	_team_pressing[0] = "balanced"
+	_team_pressing[1] = "balanced"
+	_substitutions_used[0] = 0
+	_substitutions_used[1] = 0
+
 	if rng_seed >= 0:
 		_rng.seed = rng_seed
 	else:
@@ -105,8 +128,8 @@ func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
 	if _football != null:
 		_football.set_physics_process(false)
 
-	var home_slots := _home_slots()
-	var away_slots := _away_slots()
+	var home_slots := _formation_slots(_team_formations[0])
+	var away_slots := _formation_slots(_team_formations[1])
 	var count := mini(player_nodes.size(), 22)
 
 	for index in range(count):
@@ -130,7 +153,15 @@ func setup(player_nodes: Array, ball_node, rng_seed: int = -1) -> void:
 		agent.node.position = Vector3(agent.pos.x, 0.0, agent.pos.y)
 		agent.node.rotation.y = PI * 0.5 if team == 0 else -PI * 0.5
 		_agents.append(agent)
+		_starting_lineups[team].append({
+			"number": agent.number,
+			"pace": agent.pace,
+			"passing": agent.passing,
+			"finishing": agent.finishing,
+			"positioning": agent.positioning,
+		})
 
+	_build_bench()
 	_reset_match_state()
 	_initialized = true
 	_start_restart(RestartKind.KICKOFF, 0, Vector2.ZERO, 1.2)
@@ -170,33 +201,94 @@ func _away_slots() -> Array:
 	]
 
 
-func _assign_attributes(agent: Agent) -> void:
-	match agent.role:
-		"GK":
-			agent.pace = 0.55
-			agent.passing = 0.68
-			agent.finishing = 0.25
-			agent.positioning = 0.86
-		"DEF":
-			agent.pace = 0.68
-			agent.passing = 0.66
-			agent.finishing = 0.38
-			agent.positioning = 0.80
-		"MID":
-			agent.pace = 0.72
-			agent.passing = 0.82
-			agent.finishing = 0.60
-			agent.positioning = 0.72
+func _formation_slots(formation_name: String) -> Array:
+	match formation_name:
+		"4-4-2":
+			return _away_slots()
+		"3-5-2":
+			return _three_five_two_slots()
+		"4-2-3-1":
+			return _four_two_three_one_slots()
 		_:
-			agent.pace = 0.82
-			agent.passing = 0.68
-			agent.finishing = 0.84
-			agent.positioning = 0.68
+			return _home_slots()
 
-	agent.pace = clampf(agent.pace + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
-	agent.passing = clampf(agent.passing + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
-	agent.finishing = clampf(agent.finishing + _rng.randf_range(-0.09, 0.09), 0.20, 0.96)
-	agent.positioning = clampf(agent.positioning + _rng.randf_range(-0.08, 0.08), 0.35, 0.96)
+
+func _three_five_two_slots() -> Array:
+	return [
+		{"role": "GK", "x": -49.0, "z": 0.0},
+		{"role": "DEF", "x": -33.0, "z": -16.0},
+		{"role": "DEF", "x": -35.0, "z": 0.0},
+		{"role": "DEF", "x": -33.0, "z": 16.0},
+		{"role": "MID", "x": -19.0, "z": -25.0},
+		{"role": "MID", "x": -17.0, "z": -12.0},
+		{"role": "MID", "x": -20.0, "z": 0.0},
+		{"role": "MID", "x": -17.0, "z": 12.0},
+		{"role": "MID", "x": -19.0, "z": 25.0},
+		{"role": "FWD", "x": -6.0, "z": -9.0},
+		{"role": "FWD", "x": -6.0, "z": 9.0},
+	]
+
+
+func _four_two_three_one_slots() -> Array:
+	return [
+		{"role": "GK", "x": -49.0, "z": 0.0},
+		{"role": "DEF", "x": -32.0, "z": -24.0},
+		{"role": "DEF", "x": -33.0, "z": -8.0},
+		{"role": "DEF", "x": -33.0, "z": 8.0},
+		{"role": "DEF", "x": -32.0, "z": 24.0},
+		{"role": "MID", "x": -22.0, "z": -9.0},
+		{"role": "MID", "x": -22.0, "z": 9.0},
+		{"role": "MID", "x": -9.0, "z": -20.0},
+		{"role": "MID", "x": -9.0, "z": 0.0},
+		{"role": "MID", "x": -9.0, "z": 20.0},
+		{"role": "FWD", "x": -5.0, "z": 0.0},
+	]
+
+
+func _role_attribute_bases(role: String) -> Dictionary:
+	match role:
+		"GK":
+			return {"pace": 0.55, "passing": 0.68, "finishing": 0.25, "positioning": 0.86}
+		"DEF":
+			return {"pace": 0.68, "passing": 0.66, "finishing": 0.38, "positioning": 0.80}
+		"MID":
+			return {"pace": 0.72, "passing": 0.82, "finishing": 0.60, "positioning": 0.72}
+		_:
+			return {"pace": 0.82, "passing": 0.68, "finishing": 0.84, "positioning": 0.68}
+
+
+func _assign_attributes(agent: Agent) -> void:
+	var base := _role_attribute_bases(agent.role)
+	agent.pace = clampf(float(base["pace"]) + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
+	agent.passing = clampf(float(base["passing"]) + _rng.randf_range(-0.09, 0.09), 0.35, 0.96)
+	agent.finishing = clampf(float(base["finishing"]) + _rng.randf_range(-0.09, 0.09), 0.20, 0.96)
+	agent.positioning = clampf(float(base["positioning"]) + _rng.randf_range(-0.08, 0.08), 0.35, 0.96)
+	agent.fatigue = 0.0
+
+
+func _build_bench() -> void:
+	_bench = [[], []]
+	var bench_roles := ["GK", "DEF", "DEF", "MID", "MID", "FWD", "FWD"]
+	for team in [0, 1]:
+		var team_bench: Array = []
+		for index in range(bench_roles.size()):
+			team_bench.append(_make_bench_player(12 + index, String(bench_roles[index])))
+		_bench[team] = team_bench
+
+
+func _make_bench_player(number: int, role: String) -> Dictionary:
+	var base := _role_attribute_bases(role)
+	var tweak := (float((number * 17) % 7) - 3.0) * 0.015
+	return {
+		"number": number,
+		"role": role,
+		"pace": clampf(float(base["pace"]) + tweak, 0.35, 0.96),
+		"passing": clampf(float(base["passing"]) - tweak * 0.5, 0.35, 0.96),
+		"finishing": clampf(float(base["finishing"]) + tweak * 0.8, 0.20, 0.96),
+		"positioning": clampf(float(base["positioning"]) - tweak * 0.6, 0.35, 0.96),
+		"fatigue": 0.0,
+		"used": false,
+	}
 
 
 func _reset_match_state() -> void:
@@ -212,6 +304,8 @@ func _reset_match_state() -> void:
 	_possession_time[0] = 0.0
 	_possession_time[1] = 0.0
 	_goalscorers.clear()
+	_substitutions_used[0] = 0
+	_substitutions_used[1] = 0
 
 	_ball_pos = Vector2.ZERO
 	_ball_altitude = BALL_RADIUS
@@ -232,6 +326,7 @@ func _reset_match_state() -> void:
 		agent.state = AIState.GOALKEEPER_SAVE if agent.is_gk else AIState.SUPPORT
 		agent.state_timer = 0.0
 		agent.decision_timer = 0.0
+		agent.fatigue = 0.0
 
 
 func _clear_flight() -> void:
@@ -282,6 +377,7 @@ func reset_match() -> void:
 	if not _initialized or _agents.is_empty():
 		return
 	_reset_match_state()
+	_reset_tactics_and_squads()
 	for i in range(_agents.size()):
 		var agent: Agent = _agents[i]
 		agent.pos = Vector2(agent.base_x * _attack_dir(agent.team), agent.base_z)
@@ -292,6 +388,169 @@ func reset_match() -> void:
 	_start_restart(RestartKind.KICKOFF, 0, Vector2.ZERO, 1.2)
 	_push_ball_visual()
 	set_physics_process(true)
+
+
+func get_formation(team: int) -> String:
+	if team < 0 or team > 1:
+		return ""
+	return _team_formations[team]
+
+
+func set_formation(team: int, formation_name: String) -> void:
+	if not _initialized or team < 0 or team > 1:
+		return
+	if not FORMATION_NAMES.has(formation_name):
+		return
+	_team_formations[team] = formation_name
+	_apply_formation_slots(team)
+
+
+func get_pressing_intensity(team: int) -> String:
+	if team < 0 or team > 1:
+		return ""
+	return _team_pressing[team]
+
+
+func set_pressing_intensity(team: int, level: String) -> void:
+	if not _initialized or team < 0 or team > 1:
+		return
+	if not PRESSING_NAMES.has(level):
+		return
+	_team_pressing[team] = level
+
+
+func get_substitutions_used(team: int) -> int:
+	if team < 0 or team > 1:
+		return 0
+	return _substitutions_used[team]
+
+
+func get_max_substitutions() -> int:
+	return MAX_SUBSTITUTIONS
+
+
+func get_on_field_players(team: int) -> Array:
+	var result: Array = []
+	if team < 0 or team > 1:
+		return result
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != team:
+			continue
+		result.append({
+			"index": agent.index,
+			"number": agent.number,
+			"role": agent.role,
+			"fatigue": agent.fatigue,
+		})
+	return result
+
+
+func get_bench_players(team: int) -> Array:
+	var result: Array = []
+	if team < 0 or team > 1:
+		return result
+	var team_bench: Array = _bench[team]
+	for i in range(team_bench.size()):
+		var player: Dictionary = team_bench[i]
+		if bool(player.get("used", false)):
+			continue
+		result.append({
+			"bench_index": i,
+			"number": int(player["number"]),
+			"role": String(player["role"]),
+			"fatigue": float(player.get("fatigue", 0.0)),
+		})
+	return result
+
+
+func substitute_player(team: int, out_index: int, bench_index: int) -> bool:
+	if not _initialized or team < 0 or team > 1:
+		return false
+	if _substitutions_used[team] >= MAX_SUBSTITUTIONS:
+		return false
+	var agent := _agent_at(out_index)
+	if agent == null or agent.team != team:
+		return false
+	var team_bench: Array = _bench[team]
+	if bench_index < 0 or bench_index >= team_bench.size():
+		return false
+	var incoming: Dictionary = team_bench[bench_index]
+	if bool(incoming.get("used", false)):
+		return false
+
+	agent.number = int(incoming["number"])
+	agent.pace = float(incoming["pace"])
+	agent.passing = float(incoming["passing"])
+	agent.finishing = float(incoming["finishing"])
+	agent.positioning = float(incoming["positioning"])
+	agent.fatigue = float(incoming.get("fatigue", 0.0))
+	agent.state_timer = 0.0
+	agent.decision_timer = 0.35
+	incoming["used"] = true
+	team_bench[bench_index] = incoming
+	_substitutions_used[team] += 1
+	_update_number_label(agent)
+	return true
+
+
+func _apply_formation_slots(team: int) -> void:
+	var slots := _formation_slots(_team_formations[team])
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		if agent.team != team:
+			continue
+		var slot_index := agent.index % 11
+		if slot_index >= slots.size():
+			continue
+		var slot: Dictionary = slots[slot_index]
+		agent.role = String(slot["role"])
+		agent.base_x = float(slot["x"])
+		agent.base_z = float(slot["z"])
+		agent.is_gk = agent.role == "GK"
+
+
+func _reset_tactics_and_squads() -> void:
+	_team_formations[0] = String(DEFAULT_FORMATIONS[0])
+	_team_formations[1] = String(DEFAULT_FORMATIONS[1])
+	_team_pressing[0] = "balanced"
+	_team_pressing[1] = "balanced"
+	_apply_formation_slots(0)
+	_apply_formation_slots(1)
+
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		var slot_index := agent.index % 11
+		var starters: Array = _starting_lineups[agent.team]
+		if slot_index < starters.size():
+			var starter: Dictionary = starters[slot_index]
+			agent.number = int(starter["number"])
+			agent.pace = float(starter["pace"])
+			agent.passing = float(starter["passing"])
+			agent.finishing = float(starter["finishing"])
+			agent.positioning = float(starter["positioning"])
+			agent.fatigue = 0.0
+			_update_number_label(agent)
+		agent.state = AIState.GOALKEEPER_SAVE if agent.is_gk else AIState.SUPPORT
+		agent.state_timer = 0.0
+		agent.decision_timer = 0.0
+
+	for team in [0, 1]:
+		_substitutions_used[team] = 0
+		var team_bench: Array = _bench[team]
+		for j in range(team_bench.size()):
+			var player: Dictionary = team_bench[j]
+			player["used"] = false
+			player["fatigue"] = 0.0
+			team_bench[j] = player
+
+
+func _update_number_label(agent: Agent) -> void:
+	if agent == null or agent.node == null:
+		return
+	var label := agent.node.get_node_or_null("NumberLabel")
+	if label is Label3D:
+		(label as Label3D).text = str(agent.number)
 
 
 func get_shots(team: int) -> int:
@@ -1289,6 +1548,11 @@ func _choose_pressers(team: int, target: Vector2) -> Array:
 		count = 4
 	if _ball_in_flight and _flight_team != team:
 		count += 1
+	match _team_pressing[team]:
+		"low":
+			count -= 1
+		"high":
+			count += 1
 	count = clampi(count, 1, 4)
 
 	var candidates: Array = []
@@ -1396,22 +1660,25 @@ func _dribble_target(agent: Agent) -> Vector2:
 
 
 func _agent_max_speed(agent: Agent) -> float:
+	var speed := 4.2 + 2.3 * agent.pace
 	if agent.is_gk:
 		if _ball_in_flight and _flight_kind == "shot" and _flight_team != agent.team:
-			return 7.2 + 1.8 * agent.pace
-		return 4.0 + 2.0 * agent.pace
-	if _ball_owner == agent.index:
-		return 4.9 + 2.3 * agent.pace
-	if agent.state == AIState.PRESS:
-		return 5.0 + 2.7 * agent.pace
-	if _ball_in_flight and _flight_receiver == agent.index:
-		return 5.2 + 2.5 * agent.pace
-	if agent.role == "FWD":
+			speed = 7.2 + 1.8 * agent.pace
+		else:
+			speed = 4.0 + 2.0 * agent.pace
+	elif _ball_owner == agent.index:
+		speed = 4.9 + 2.3 * agent.pace
+	elif agent.state == AIState.PRESS:
+		speed = 5.0 + 2.7 * agent.pace
+	elif _ball_in_flight and _flight_receiver == agent.index:
+		speed = 5.2 + 2.5 * agent.pace
+	elif agent.role == "FWD":
 		if _ball_in_flight and _flight_team == agent.team:
-			return 5.2 + 2.8 * agent.pace
-		if _ball_owner >= 0 and _agents[_ball_owner].team == agent.team:
-			return 5.2 + 2.8 * agent.pace
-	return 4.2 + 2.3 * agent.pace
+			speed = 5.2 + 2.8 * agent.pace
+		elif _ball_owner >= 0 and _agents[_ball_owner].team == agent.team:
+			speed = 5.2 + 2.8 * agent.pace
+	var fatigue_factor := 1.0 - FATIGUE_SPEED_PENALTY * clampf(agent.fatigue, 0.0, 1.0)
+	return speed * fatigue_factor
 
 
 func _move_agents(dt: float) -> void:
@@ -1448,6 +1715,9 @@ func _move_agents(dt: float) -> void:
 		agent.pos.x = clampf(agent.pos.x, -HALF_LENGTH + 0.7, HALF_LENGTH - 0.7)
 		agent.pos.y = clampf(agent.pos.y, -HALF_WIDTH + 0.7, HALF_WIDTH - 0.7)
 		agent.node.position = Vector3(agent.pos.x, 0.0, agent.pos.y)
+
+		var exertion := clampf(agent.vel.length() / 7.5, 0.0, 1.0)
+		agent.fatigue = minf(1.0, agent.fatigue + dt * (FATIGUE_BASE_RATE + FATIGUE_SPRINT_RATE * exertion))
 
 		var face := agent.vel
 		if face.length_squared() < 0.04:

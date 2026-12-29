@@ -78,6 +78,9 @@ func _test_pause_and_reset() -> Array[String]:
 	var actors: Array = []
 	for index in range(22):
 		var body := CharacterBody3D.new()
+		var number_label := Label3D.new()
+		number_label.name = "NumberLabel"
+		body.add_child(number_label)
 		root.add_child(body)
 		actors.append(body)
 
@@ -91,6 +94,19 @@ func _test_pause_and_reset() -> Array[String]:
 	var initial_positions: Array[Vector3] = []
 	for body in actors:
 		initial_positions.append(body.position)
+
+	if simulator.get_formation(0) != "4-3-3" or simulator.get_formation(1) != "4-4-2":
+		failures.append("default formations were not 4-3-3 vs 4-4-2")
+	if simulator.get_pressing_intensity(0) != "balanced" or simulator.get_pressing_intensity(1) != "balanced":
+		failures.append("default pressing intensity was not balanced")
+
+	simulator.set_pressing_intensity(0, "low")
+	var low_pressers: int = simulator._choose_pressers(0, Vector2.ZERO).size()
+	simulator.set_pressing_intensity(0, "high")
+	var high_pressers: int = simulator._choose_pressers(0, Vector2.ZERO).size()
+	if high_pressers <= low_pressers:
+		failures.append("high pressing did not add pressers compared with low pressing")
+	simulator.set_pressing_intensity(0, "balanced")
 
 	for frame in range(60):
 		simulator._physics_process(1.0 / 60.0)
@@ -139,6 +155,52 @@ func _test_pause_and_reset() -> Array[String]:
 	if simulator.get_goalscorers().size() != 1:
 		failures.append("goalscorer list getter returned wrong size")
 
+	simulator.set_formation(0, "3-5-2")
+	if simulator.get_formation(0) != "3-5-2":
+		failures.append("formation setter did not store 3-5-2")
+	if absf(float(simulator._agents[1].base_z) + 16.0) > 0.01:
+		failures.append("3-5-2 shape was not applied to the players")
+	simulator.set_formation(1, "4-2-3-1")
+	if simulator.get_formation(1) != "4-2-3-1":
+		failures.append("formation setter did not store 4-2-3-1")
+	if absf(float(simulator._agents[21].base_z)) > 0.01:
+		failures.append("4-2-3-1 shape was not applied to the away players")
+
+	simulator.set_pressing_intensity(1, "high")
+	if simulator.get_pressing_intensity(1) != "high":
+		failures.append("pressing setter did not store high")
+
+	var outgoing = simulator._agents[9]
+	outgoing.fatigue = 0.6
+	if int(outgoing.number) != 10:
+		failures.append("unexpected starting number for player 9")
+	if not simulator.substitute_player(0, 9, 5):
+		failures.append("first substitution failed")
+	if int(simulator._agents[9].number) != 17:
+		failures.append("substitute number was not applied to the on-field player")
+	if float(simulator._agents[9].fatigue) > 0.05:
+		failures.append("substitute did not enter with reduced fatigue")
+	var replaced_label := actors[9].get_node_or_null("NumberLabel")
+	if not (replaced_label is Label3D) or String((replaced_label as Label3D).text) != "17":
+		failures.append("substitute number label was not updated")
+	if simulator.get_substitutions_used(0) != 1:
+		failures.append("first substitution was not counted")
+	if simulator.get_bench_players(0).size() != 6:
+		failures.append("used substitute remained on the bench list")
+
+	if not simulator.substitute_player(0, 8, 4):
+		failures.append("second substitution failed")
+	if not simulator.substitute_player(0, 7, 3):
+		failures.append("third substitution failed")
+	if simulator.substitute_player(0, 6, 2):
+		failures.append("fourth home substitution was allowed")
+	if simulator.get_substitutions_used(0) != 3:
+		failures.append("home substitutions were not capped at three")
+	if not simulator.substitute_player(1, 19, 0):
+		failures.append("away substitution failed")
+	if simulator.get_substitutions_used(1) != 1:
+		failures.append("away substitution count was not independent")
+
 	simulator.reset_match()
 	if simulator.is_paused:
 		failures.append("reset_match left match paused")
@@ -154,6 +216,18 @@ func _test_pause_and_reset() -> Array[String]:
 		failures.append("reset_match did not clear goalscorers")
 	if simulator.get_possession_percent(0) != 50 or simulator.get_possession_percent(1) != 50:
 		failures.append("reset_match did not reset possession")
+	if simulator.get_formation(0) != "4-3-3" or simulator.get_formation(1) != "4-4-2":
+		failures.append("reset_match did not restore default formations")
+	if simulator.get_pressing_intensity(0) != "balanced" or simulator.get_pressing_intensity(1) != "balanced":
+		failures.append("reset_match did not restore default pressing")
+	if simulator.get_substitutions_used(0) != 0 or simulator.get_substitutions_used(1) != 0:
+		failures.append("reset_match did not clear substitutions")
+	if simulator.get_bench_players(0).size() != 7:
+		failures.append("reset_match did not restore the bench")
+	if int(simulator._agents[9].number) != 10 or float(simulator._agents[9].fatigue) > 0.01:
+		failures.append("reset_match did not restore the starting player")
+	if not (replaced_label is Label3D) or String((replaced_label as Label3D).text) != "10":
+		failures.append("reset_match did not restore the number label")
 
 	var near_initial := 0
 	for index in range(actors.size()):

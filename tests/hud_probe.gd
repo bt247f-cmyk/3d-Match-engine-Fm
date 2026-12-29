@@ -16,6 +16,44 @@ class MockSimulation extends RefCounted:
 	var shots := [0, 0]
 	var possession := [50, 50]
 	var goalscorers: Array = []
+	var formations := ["4-3-3", "4-4-2"]
+	var pressing := ["balanced", "balanced"]
+	var subs_used := [0, 0]
+	var on_field_players: Array = [[], []]
+	var bench_players: Array = [[], []]
+
+	func _init() -> void:
+		_setup_mock_squads()
+
+	func _setup_mock_squads() -> void:
+		on_field_players = [[], []]
+		bench_players = [[], []]
+		for team in [0, 1]:
+			var team_index := int(team)
+			var field_entries: Array = []
+			for slot in range(11):
+				var role := "GK" if slot == 0 else "MID"
+				if slot >= 1 and slot <= 4:
+					role = "DEF"
+				elif slot >= 8:
+					role = "FWD"
+				field_entries.append({
+					"index": team_index * 11 + slot,
+					"number": slot + 1,
+					"role": role,
+					"fatigue": 0.25,
+				})
+			on_field_players[team_index] = field_entries
+			var bench_entries: Array = []
+			for bench_slot in range(7):
+				bench_entries.append({
+					"bench_index": bench_slot,
+					"number": 12 + bench_slot,
+					"role": "MID",
+					"fatigue": 0.0,
+					"used": false,
+				})
+			bench_players[team_index] = bench_entries
 
 	func get_clock_text() -> String:
 		var total := int(floor(match_time))
@@ -44,6 +82,10 @@ class MockSimulation extends RefCounted:
 		shots = [0, 0]
 		possession = [50, 50]
 		goalscorers.clear()
+		formations = ["4-3-3", "4-4-2"]
+		pressing = ["balanced", "balanced"]
+		subs_used = [0, 0]
+		_setup_mock_squads()
 
 	func get_shots(team: int) -> int:
 		if team < 0 or team > 1:
@@ -57,6 +99,83 @@ class MockSimulation extends RefCounted:
 
 	func get_goalscorers() -> Array:
 		return goalscorers.duplicate(true)
+
+	func get_formation(team: int) -> String:
+		if team < 0 or team > 1:
+			return ""
+		return String(formations[team])
+
+	func set_formation(team: int, formation_name: String) -> void:
+		if team < 0 or team > 1:
+			return
+		formations[team] = formation_name
+
+	func get_pressing_intensity(team: int) -> String:
+		if team < 0 or team > 1:
+			return ""
+		return String(pressing[team])
+
+	func set_pressing_intensity(team: int, level: String) -> void:
+		if team < 0 or team > 1:
+			return
+		pressing[team] = level
+
+	func get_substitutions_used(team: int) -> int:
+		if team < 0 or team > 1:
+			return 0
+		return int(subs_used[team])
+
+	func get_max_substitutions() -> int:
+		return 3
+
+	func get_on_field_players(team: int) -> Array:
+		if team < 0 or team > 1:
+			return []
+		return on_field_players[team].duplicate(true)
+
+	func get_bench_players(team: int) -> Array:
+		var result: Array = []
+		if team < 0 or team > 1:
+			return result
+		for entry in bench_players[team]:
+			if bool(entry["used"]):
+				continue
+			result.append({
+				"bench_index": int(entry["bench_index"]),
+				"number": int(entry["number"]),
+				"role": String(entry["role"]),
+				"fatigue": float(entry["fatigue"]),
+			})
+		return result
+
+	func substitute_player(team: int, out_index: int, bench_index: int) -> bool:
+		if team < 0 or team > 1:
+			return false
+		if int(subs_used[team]) >= 3:
+			return false
+		var field_entries: Array = on_field_players[team]
+		var bench_entries: Array = bench_players[team]
+		if bench_index < 0 or bench_index >= bench_entries.size():
+			return false
+		var incoming: Dictionary = bench_entries[bench_index]
+		if bool(incoming["used"]):
+			return false
+		var found := -1
+		for i in range(field_entries.size()):
+			if int(field_entries[i]["index"]) == out_index:
+				found = i
+				break
+		if found < 0:
+			return false
+		var outgoing: Dictionary = field_entries[found]
+		outgoing["number"] = int(incoming["number"])
+		outgoing["role"] = String(incoming["role"])
+		outgoing["fatigue"] = float(incoming["fatigue"])
+		field_entries[found] = outgoing
+		incoming["used"] = true
+		bench_entries[bench_index] = incoming
+		subs_used[team] = int(subs_used[team]) + 1
+		return true
 
 
 class MockCamera extends RefCounted:
@@ -246,6 +365,89 @@ func _initialize() -> void:
 				failures.append("full-time restart did not reset the timer: %s" % timer_label.text)
 			if latest_label.text != "Kick-off!":
 				failures.append("full-time restart did not reset commentary: %s" % latest_label.text)
+
+		var pause_tactics_button: Button = hud.find_child("PauseTacticsButton", true, false)
+		var pause_panel_overlay: Control = hud.find_child("PauseOverlay", true, false)
+		var tactics_overlay: Control = hud.find_child("TacticsOverlay", true, false)
+		var tactics_back: Button = hud.find_child("TacticsBackButton", true, false)
+		var home_tab: Button = hud.find_child("TacticsHomeTab", true, false)
+		var away_tab: Button = hud.find_child("TacticsAwayTab", true, false)
+		var formation_352: Button = hud.find_child("Formation3_5_2Button", true, false)
+		var formation_4231: Button = hud.find_child("Formation4_2_3_1Button", true, false)
+		var pressing_high: Button = hud.find_child("PressingHighButton", true, false)
+		var pressing_low: Button = hud.find_child("PressingLowButton", true, false)
+		var out_option: OptionButton = hud.find_child("TacticsOutOption", true, false)
+		var in_option: OptionButton = hud.find_child("TacticsInOption", true, false)
+		var substitute_button: Button = hud.find_child("TacticsSubstituteButton", true, false)
+		var subs_label: Label = hud.find_child("TacticsSubstitutionsLabel", true, false)
+		var tactics_message: Label = hud.find_child("TacticsMessage", true, false)
+		var live_pause_button: Button = hud.find_child("PauseButton", true, false)
+		var overlay_resume: Button = hud.find_child("PauseResumeButton", true, false)
+
+		if pause_tactics_button == null or pause_panel_overlay == null or tactics_overlay == null or tactics_back == null or home_tab == null or away_tab == null or formation_352 == null or formation_4231 == null or pressing_high == null or pressing_low == null or out_option == null or in_option == null or substitute_button == null or subs_label == null or tactics_message == null or live_pause_button == null or overlay_resume == null:
+			failures.append("tactics controls are missing")
+		else:
+			live_pause_button.pressed.emit()
+			if not simulation.is_paused:
+				failures.append("pause button did not pause before opening tactics")
+			pause_tactics_button.pressed.emit()
+			if pause_panel_overlay.visible:
+				failures.append("pause menu stayed visible while tactics panel was open")
+			if not tactics_overlay.visible:
+				failures.append("tactics panel did not open from the pause menu")
+
+			away_tab.pressed.emit()
+			formation_352.pressed.emit()
+			if String(simulation.formations[1]) != "3-5-2":
+				failures.append("away formation did not switch to 3-5-2")
+			pressing_high.pressed.emit()
+			if String(simulation.pressing[1]) != "high":
+				failures.append("away pressing was not set to high")
+			home_tab.pressed.emit()
+			formation_4231.pressed.emit()
+			if String(simulation.formations[0]) != "4-2-3-1":
+				failures.append("home formation did not switch to 4-2-3-1")
+			pressing_low.pressed.emit()
+			if String(simulation.pressing[0]) != "low":
+				failures.append("home pressing was not set to low")
+
+			substitute_button.pressed.emit()
+			substitute_button.pressed.emit()
+			substitute_button.pressed.emit()
+			if int(simulation.subs_used[0]) != 3:
+				failures.append("home substitutions were not capped at three")
+			if not substitute_button.disabled or not out_option.disabled or not in_option.disabled:
+				failures.append("substitution controls were not disabled after three substitutions")
+			if subs_label.text != "SUBSTITUTIONS 3/3":
+				failures.append("substitution counter was %s" % subs_label.text)
+			if tactics_message.text != "Substitution made. All 3 substitutions used.":
+				failures.append("substitution feedback was %s" % tactics_message.text)
+			if int(simulation.on_field_players[0][0]["number"]) != 14:
+				failures.append("substitute did not replace the on-field player")
+			if simulation.get_bench_players(0).size() != 4:
+				failures.append("used substitutes were not removed from the bench list")
+
+			away_tab.pressed.emit()
+			if subs_label.text != "SUBSTITUTIONS 0/3":
+				failures.append("away substitution counter was %s" % subs_label.text)
+			if substitute_button.disabled:
+				failures.append("away substitution controls were disabled too early")
+			substitute_button.pressed.emit()
+			if int(simulation.subs_used[1]) != 1:
+				failures.append("away substitution did not count")
+			if subs_label.text != "SUBSTITUTIONS 1/3":
+				failures.append("away substitution counter was %s" % subs_label.text)
+
+			tactics_back.pressed.emit()
+			if tactics_overlay.visible:
+				failures.append("tactics panel did not close with Back")
+			if not pause_panel_overlay.visible:
+				failures.append("pause menu did not return after closing tactics")
+			overlay_resume.pressed.emit()
+			if simulation.is_paused:
+				failures.append("resume from the pause menu did not resume the match")
+			if pause_panel_overlay.visible or tactics_overlay.visible:
+				failures.append("pause overlays stayed visible after resuming")
 
 	print("HUD_PROBE score=%s timer=%s latest=%s" % [
 		score_label.text if score_label != null else "missing",

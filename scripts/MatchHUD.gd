@@ -6,6 +6,12 @@ const CAMERA_PRESETS := [
 	{"id": "behind", "label": "Behind Goal", "node": "BehindGoalButton"},
 ]
 const SPEED_OPTIONS := [1.0, 2.0, 4.0]
+const FORMATION_OPTIONS := ["4-3-3", "4-4-2", "3-5-2", "4-2-3-1"]
+const PRESSING_OPTIONS := [
+	{"id": "low", "label": "Low"},
+	{"id": "balanced", "label": "Balanced"},
+	{"id": "high", "label": "High"},
+]
 
 var _simulation
 var _camera
@@ -18,6 +24,17 @@ var _previous_commentary: Label
 var _pause_button: Button
 var _pause_overlay: Control
 var _summary_overlay: Control
+var _tactics_overlay: Control
+var _tactics_open := false
+var _tactics_team := 0
+var _tactics_team_buttons: Array = []
+var _formation_buttons: Dictionary = {}
+var _pressing_buttons: Dictionary = {}
+var _out_option: OptionButton
+var _in_option: OptionButton
+var _substitute_button: Button
+var _substitutions_label: Label
+var _tactics_message: Label
 var _summary_score_label: Label
 var _summary_home_possession: Label
 var _summary_away_possession: Label
@@ -152,6 +169,7 @@ func _build_interface() -> void:
 	_build_commentary_ticker(root)
 	_build_pause_overlay(root)
 	_build_summary_overlay(root)
+	_build_tactics_overlay(root)
 
 
 func _build_scoreboard(root: Control) -> void:
@@ -365,9 +383,9 @@ func _build_pause_overlay(root: Control) -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
 	panel.offset_left = -136.0
-	panel.offset_top = -108.0
+	panel.offset_top = -132.0
 	panel.offset_right = 136.0
-	panel.offset_bottom = 108.0
+	panel.offset_bottom = 132.0
 	panel.add_theme_stylebox_override(
 		"panel",
 		_make_panel_style(
@@ -402,6 +420,11 @@ func _build_pause_overlay(root: Control) -> void:
 	_style_toggle_button(resume_button, true)
 	resume_button.pressed.connect(_on_resume_pressed)
 	layout.add_child(resume_button)
+
+	var tactics_button := _make_button("Tactics", "PauseTacticsButton", 14, Vector2(0.0, 44.0))
+	tactics_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tactics_button.pressed.connect(_on_tactics_pressed)
+	layout.add_child(tactics_button)
 
 	var restart_button := _make_button("Restart Match", "PauseRestartButton", 14, Vector2(0.0, 44.0))
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -580,6 +603,211 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 	return label
 
 
+func _build_tactics_overlay(root: Control) -> void:
+	_tactics_overlay = Control.new()
+	_tactics_overlay.name = "TacticsOverlay"
+	_tactics_overlay.visible = false
+	_tactics_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_tactics_overlay)
+	_tactics_overlay.anchor_left = 0.0
+	_tactics_overlay.anchor_top = 0.0
+	_tactics_overlay.anchor_right = 1.0
+	_tactics_overlay.anchor_bottom = 1.0
+	_tactics_overlay.offset_left = 0.0
+	_tactics_overlay.offset_top = 0.0
+	_tactics_overlay.offset_right = 0.0
+	_tactics_overlay.offset_bottom = 0.0
+
+	var backdrop := ColorRect.new()
+	backdrop.name = "TacticsBackdrop"
+	backdrop.color = Color(0.01, 0.02, 0.04, 0.72)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_tactics_overlay.add_child(backdrop)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.offset_left = 0.0
+	backdrop.offset_top = 0.0
+	backdrop.offset_right = 0.0
+	backdrop.offset_bottom = 0.0
+
+	var panel := PanelContainer.new()
+	panel.name = "TacticsPanel"
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -156.0
+	panel.offset_top = -172.0
+	panel.offset_right = 156.0
+	panel.offset_bottom = 172.0
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color(0.035, 0.055, 0.075, 0.98),
+			Color(1.0, 1.0, 1.0, 0.2),
+			12.0,
+			10.0,
+			18
+		)
+	)
+	_tactics_overlay.add_child(panel)
+
+	var layout := VBoxContainer.new()
+	layout.name = "TacticsLayout"
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_theme_constant_override("separation", 4)
+	panel.add_child(layout)
+
+	var header := HBoxContainer.new()
+	header.name = "TacticsHeader"
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 6)
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(header)
+
+	var title := _make_label("TACTICS", 18, Color(0.97, 0.99, 0.98, 1.0))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var back_button := _make_button("Back", "TacticsBackButton", 11, Vector2(62.0, 32.0))
+	back_button.pressed.connect(_on_tactics_back_pressed)
+	header.add_child(back_button)
+
+	var team_row := HBoxContainer.new()
+	team_row.name = "TacticsTeamRow"
+	team_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	team_row.add_theme_constant_override("separation", 4)
+	layout.add_child(team_row)
+
+	for team in [0, 1]:
+		var team_index := int(team)
+		var team_label := "HOME" if team_index == 0 else "AWAY"
+		var tab_button := _make_button(
+			team_label,
+			"Tactics%sTab" % team_label.capitalize(),
+			12,
+			Vector2(0.0, 34.0)
+		)
+		tab_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab_button.pressed.connect(_on_tactics_team_selected.bind(team_index))
+		team_row.add_child(tab_button)
+		_tactics_team_buttons.append(tab_button)
+
+	var formation_row := HBoxContainer.new()
+	formation_row.name = "TacticsFormationRow"
+	formation_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	formation_row.add_theme_constant_override("separation", 4)
+	layout.add_child(formation_row)
+
+	var formation_title := _make_label("FORMATION", 10, Color(0.54, 0.90, 0.72, 0.95))
+	formation_title.custom_minimum_size = Vector2(72.0, 0.0)
+	formation_row.add_child(formation_title)
+
+	for formation_name in FORMATION_OPTIONS:
+		var formation_id := String(formation_name)
+		var formation_button := _make_button(
+			formation_id,
+			"Formation%sButton" % formation_id.replace("-", "_"),
+			10,
+			Vector2(0.0, 34.0)
+		)
+		formation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		formation_button.pressed.connect(_on_formation_pressed.bind(formation_id))
+		formation_row.add_child(formation_button)
+		_formation_buttons[formation_id] = formation_button
+
+	var pressing_row := HBoxContainer.new()
+	pressing_row.name = "TacticsPressingRow"
+	pressing_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pressing_row.add_theme_constant_override("separation", 4)
+	layout.add_child(pressing_row)
+
+	var pressing_title := _make_label("PRESSING", 10, Color(0.54, 0.90, 0.72, 0.95))
+	pressing_title.custom_minimum_size = Vector2(72.0, 0.0)
+	pressing_row.add_child(pressing_title)
+
+	for entry in PRESSING_OPTIONS:
+		var level_id := String(entry["id"])
+		var level_label := String(entry["label"])
+		var pressing_button := _make_button(
+			level_label,
+			"Pressing%sButton" % level_label,
+			10,
+			Vector2(0.0, 34.0)
+		)
+		pressing_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pressing_button.pressed.connect(_on_pressing_pressed.bind(level_id))
+		pressing_row.add_child(pressing_button)
+		_pressing_buttons[level_id] = pressing_button
+
+	_substitutions_label = _make_label("SUBSTITUTIONS 0/3", 10, Color(0.54, 0.90, 0.72, 0.95))
+	_substitutions_label.name = "TacticsSubstitutionsLabel"
+	layout.add_child(_substitutions_label)
+
+	var out_row := HBoxContainer.new()
+	out_row.name = "TacticsOutRow"
+	out_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	out_row.add_theme_constant_override("separation", 4)
+	layout.add_child(out_row)
+
+	var out_title := _make_label("OUT", 10, Color(0.80, 0.90, 0.88, 0.9))
+	out_title.custom_minimum_size = Vector2(30.0, 0.0)
+	out_row.add_child(out_title)
+
+	_out_option = _make_option_button("TacticsOutOption")
+	_out_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	out_row.add_child(_out_option)
+
+	var in_row := HBoxContainer.new()
+	in_row.name = "TacticsInRow"
+	in_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	in_row.add_theme_constant_override("separation", 4)
+	layout.add_child(in_row)
+
+	var in_title := _make_label("IN", 10, Color(0.80, 0.90, 0.88, 0.9))
+	in_title.custom_minimum_size = Vector2(30.0, 0.0)
+	in_row.add_child(in_title)
+
+	_in_option = _make_option_button("TacticsInOption")
+	_in_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	in_row.add_child(_in_option)
+
+	_substitute_button = _make_button(
+		"Make Substitution",
+		"TacticsSubstituteButton",
+		12,
+		Vector2(0.0, 38.0)
+	)
+	_substitute_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_toggle_button(_substitute_button, true)
+	_substitute_button.pressed.connect(_on_substitute_pressed)
+	layout.add_child(_substitute_button)
+
+	_tactics_message = _make_label("", 11, Color(0.82, 0.92, 0.88, 0.85))
+	_tactics_message.name = "TacticsMessage"
+	layout.add_child(_tactics_message)
+
+
+func _make_option_button(node_name: String) -> OptionButton:
+	var option := OptionButton.new()
+	option.name = node_name
+	option.custom_minimum_size = Vector2(0.0, 34.0)
+	option.focus_mode = Control.FOCUS_NONE
+	option.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	option.add_theme_font_size_override("font_size", 11)
+	option.add_theme_color_override("font_color", Color(0.90, 0.96, 0.94))
+	option.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+	option.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0))
+	option.add_theme_stylebox_override("normal", _idle_button_style)
+	option.add_theme_stylebox_override("hover", _hover_button_style)
+	option.add_theme_stylebox_override("pressed", _pressed_button_style)
+	option.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	return option
+
+
 func _make_wrapped_label(font_size: int, color: Color) -> Label:
 	var label := _make_label("", font_size, color)
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -685,8 +913,12 @@ func _sync_pause_state() -> void:
 		return
 	var paused := bool(_simulation.get("is_paused"))
 	var finished: bool = _simulation.get("is_finished") == true
+	if not paused or finished:
+		_tactics_open = false
 	if _pause_overlay != null:
-		_pause_overlay.visible = paused and not finished
+		_pause_overlay.visible = paused and not finished and not _tactics_open
+	if _tactics_overlay != null:
+		_tactics_overlay.visible = paused and not finished and _tactics_open
 	if _pause_button != null:
 		_pause_button.text = "Resume" if paused and not finished else "Pause"
 
@@ -694,6 +926,7 @@ func _sync_pause_state() -> void:
 func _on_pause_pressed() -> void:
 	if _simulation == null or _simulation.get("is_finished") == true:
 		return
+	_tactics_open = false
 	if bool(_simulation.get("is_paused")):
 		_simulation.resume_match()
 	else:
@@ -702,12 +935,14 @@ func _on_pause_pressed() -> void:
 
 
 func _on_resume_pressed() -> void:
+	_tactics_open = false
 	if _simulation != null:
 		_simulation.resume_match()
 	_sync_pause_state()
 
 
 func _on_restart_pressed() -> void:
+	_tactics_open = false
 	if _simulation != null and _simulation.has_method("reset_match"):
 		_simulation.reset_match()
 	if _previous_commentary != null:
@@ -725,10 +960,148 @@ func _on_restart_pressed() -> void:
 func _on_match_finished() -> void:
 	if _simulation == null:
 		return
+	_tactics_open = false
 	_update_summary()
 	if _summary_overlay != null:
 		_summary_overlay.visible = true
 	_sync_pause_state()
+
+
+func _on_tactics_pressed() -> void:
+	if _simulation == null or _simulation.get("is_finished") == true:
+		return
+	if not bool(_simulation.get("is_paused")):
+		return
+	_tactics_open = true
+	_tactics_team = 0
+	_refresh_tactics_panel()
+	var used := int(_simulation.get_substitutions_used(_tactics_team))
+	var maximum := int(_simulation.get_max_substitutions())
+	if used >= maximum:
+		_tactics_message.text = "All %d substitutions used." % maximum
+	else:
+		_tactics_message.text = "Select a player to replace and a fresh substitute."
+	_sync_pause_state()
+
+
+func _on_tactics_back_pressed() -> void:
+	_tactics_open = false
+	_sync_pause_state()
+
+
+func _on_tactics_team_selected(team: int) -> void:
+	_tactics_team = team
+	_refresh_tactics_panel()
+	_tactics_message.text = "Managing %s." % _team_name(team)
+
+
+func _on_formation_pressed(formation_name: String) -> void:
+	if _simulation == null:
+		return
+	_simulation.set_formation(_tactics_team, formation_name)
+	_refresh_tactics_panel()
+	_tactics_message.text = "Formation %s set for %s." % [
+		formation_name,
+		_team_name(_tactics_team),
+	]
+
+
+func _on_pressing_pressed(level: String) -> void:
+	if _simulation == null:
+		return
+	_simulation.set_pressing_intensity(_tactics_team, level)
+	_refresh_tactics_panel()
+	_tactics_message.text = "%s pressing set for %s." % [
+		_pressing_label(level),
+		_team_name(_tactics_team),
+	]
+
+
+func _on_substitute_pressed() -> void:
+	if _simulation == null:
+		return
+	if _out_option.item_count == 0 or _in_option.item_count == 0:
+		_tactics_message.text = "No substitution available."
+		return
+	var out_index := _out_option.get_selected_id()
+	var bench_index := _in_option.get_selected_id()
+	if out_index < 0 or bench_index < 0:
+		_tactics_message.text = "Choose a player and a substitute."
+		return
+
+	var made := bool(_simulation.substitute_player(_tactics_team, out_index, bench_index))
+	_refresh_tactics_panel()
+	if made:
+		var used := int(_simulation.get_substitutions_used(_tactics_team))
+		var maximum := int(_simulation.get_max_substitutions())
+		if used >= maximum:
+			_tactics_message.text = "Substitution made. All %d substitutions used." % maximum
+		else:
+			_tactics_message.text = "Substitution made. Fresh legs on."
+	else:
+		_tactics_message.text = "Substitution unavailable."
+
+
+func _refresh_tactics_panel() -> void:
+	if _simulation == null or _tactics_overlay == null:
+		return
+
+	for i in range(_tactics_team_buttons.size()):
+		var tab_button: Button = _tactics_team_buttons[i]
+		_style_toggle_button(tab_button, i == _tactics_team)
+
+	var current_formation := String(_simulation.get_formation(_tactics_team))
+	for key in _formation_buttons.keys():
+		var formation_button: Button = _formation_buttons[key]
+		_style_toggle_button(formation_button, String(key) == current_formation)
+
+	var current_pressing := String(_simulation.get_pressing_intensity(_tactics_team))
+	for key in _pressing_buttons.keys():
+		var pressing_button: Button = _pressing_buttons[key]
+		_style_toggle_button(pressing_button, String(key) == current_pressing)
+
+	var used := int(_simulation.get_substitutions_used(_tactics_team))
+	var maximum := int(_simulation.get_max_substitutions())
+	_substitutions_label.text = "SUBSTITUTIONS %d/%d" % [used, maximum]
+
+	_out_option.clear()
+	var on_field: Array = _simulation.get_on_field_players(_tactics_team)
+	for entry in on_field:
+		var fatigue_percent := int(round(float(entry["fatigue"]) * 100.0))
+		_out_option.add_item(
+			"No. %d  %s  %d%%" % [
+				int(entry["number"]),
+				String(entry["role"]),
+				fatigue_percent,
+			],
+			int(entry["index"])
+		)
+	if _out_option.item_count > 0:
+		_out_option.select(0)
+
+	_in_option.clear()
+	var bench_players: Array = _simulation.get_bench_players(_tactics_team)
+	for entry in bench_players:
+		_in_option.add_item(
+			"No. %d  %s  Fresh" % [int(entry["number"]), String(entry["role"])],
+			int(entry["bench_index"])
+		)
+	if _in_option.item_count > 0:
+		_in_option.select(0)
+
+	var has_subs_left := used < maximum
+	var has_out := _out_option.item_count > 0
+	var has_in := _in_option.item_count > 0
+	_out_option.disabled = not has_subs_left or not has_out
+	_in_option.disabled = not has_subs_left or not has_in
+	_substitute_button.disabled = not has_subs_left or not has_out or not has_in
+
+
+func _pressing_label(level: String) -> String:
+	for entry in PRESSING_OPTIONS:
+		if String(entry["id"]) == level:
+			return String(entry["label"])
+	return level.capitalize()
 
 
 func _update_summary() -> void:
