@@ -49,16 +49,27 @@ func _add_patch_meshes() -> void:
 			directions.append(Vector3(b * phi, 0.0, a).normalized())
 
 	for index in range(directions.size()):
+		var normal := directions[index]
+		var reference := Vector3(1.0, 0.0, 0.0)
+		if absf(normal.x) > 0.9:
+			reference = Vector3(0.0, 0.0, 1.0)
+		var axis_x := normal.cross(reference).normalized()
+		var axis_z := axis_x.cross(normal).normalized()
+
 		var patch_mesh := SphereMesh.new()
-		patch_mesh.radius = 0.052
-		patch_mesh.height = 0.104
-		patch_mesh.radial_segments = 12
+		patch_mesh.radius = 0.07
+		patch_mesh.height = 0.14
+		patch_mesh.radial_segments = 14
 		patch_mesh.rings = 6
 		var patch := MeshInstance3D.new()
 		patch.name = "Patch_%02d" % index
 		patch.mesh = patch_mesh
 		patch.material_override = patch_material
-		patch.position = directions[index] * (RADIUS - 0.014)
+		patch.transform = Transform3D(
+			Basis(axis_x, normal, axis_z),
+			normal * (RADIUS - 0.006)
+		)
+		patch.scale = Vector3(1.0, 0.20, 1.0)
 		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(patch)
 
