@@ -122,8 +122,8 @@ func _check_match_restart() -> void:
 func _update_timers(delta: float) -> void:
 	_excitement = maxf(0.0, _excitement - delta * 0.62)
 
-	var finished := _simulation.get("is_finished") == true
-	var paused := _simulation.get("is_paused") == true
+	var finished: bool = _simulation.get("is_finished") == true
+	var paused: bool = _simulation.get("is_paused") == true
 	var live := not finished and not paused
 
 	if _goal_chant_timer >= 0.0:
@@ -188,8 +188,8 @@ func _update_shot_polling() -> void:
 
 
 func _update_layer_targets() -> void:
-	var finished := _simulation.get("is_finished") == true
-	var paused := _simulation.get("is_paused") == true
+	var finished: bool = _simulation.get("is_finished") == true
+	var paused: bool = _simulation.get("is_paused") == true
 	var ambience_target := 0.0
 	var reaction_target := 0.0
 
