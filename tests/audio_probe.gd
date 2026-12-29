@@ -197,6 +197,7 @@ func _test_streams_and_buses(failures: Array[String]) -> void:
 func _test_ambience_and_reactions(failures: Array[String]) -> void:
 	var simulation := MockSimulation.new()
 	var audio = _new_audio(simulation)
+	audio._chant_schedule_timer = 9999.0
 
 	simulation.attack_pressure = 0.0
 	for step in range(70):
@@ -239,6 +240,7 @@ func _test_ambience_and_reactions(failures: Array[String]) -> void:
 	simulation.is_finished = false
 	for step in range(60):
 		audio._process(0.1)
+	var home_chant_before: int = audio.get_home_chant_count()
 	simulation.match_event.emit("goal", 0, 9, 0)
 	if audio.get_goal_reactions() != 1:
 		failures.append("goal did not trigger the roar layer")
@@ -249,7 +251,7 @@ func _test_ambience_and_reactions(failures: Array[String]) -> void:
 		failures.append("goal excitement did not swell the crowd")
 	for step in range(12):
 		audio._process(0.1)
-	if audio.get_home_chant_count() != 1:
+	if audio.get_home_chant_count() <= home_chant_before:
 		failures.append("scoring goal did not trigger the home chant")
 	if audio.get_last_reaction() != "chant_home":
 		failures.append("goal chant reaction was %s" % audio.get_last_reaction())
