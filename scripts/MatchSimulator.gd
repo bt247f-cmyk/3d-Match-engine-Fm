@@ -590,6 +590,12 @@ func _carrier_decide(agent: Agent) -> void:
 		_force_pass(agent, false, false)
 		return
 
+	if team_progress > 18.0:
+		var offside_runner := _find_offside_runner(agent)
+		if offside_runner >= 0 and _rng.randf() < 0.18:
+			_start_pass(agent, offside_runner, false, false, false)
+			return
+
 	if team_progress > 12.0 and absf(agent.pos.y) > 13.0:
 		var cross_target := _find_teammate_in_box(agent)
 		if cross_target >= 0 and _rng.randf() < 0.70:
@@ -668,6 +674,23 @@ func _choose_pass_receiver(agent: Agent, pressure: float) -> int:
 			best_score = score
 			best = other.index
 
+	return best
+
+
+func _find_offside_runner(passer: Agent) -> int:
+	var dir := _attack_dir(passer.team)
+	var best := -1
+	var best_run := 1.5
+	for i in range(_agents.size()):
+		var runner: Agent = _agents[i]
+		if runner.team != passer.team or runner.index == passer.index or runner.is_gk:
+			continue
+		if not _is_offside(passer.team, passer.pos, runner.pos):
+			continue
+		var run := (runner.pos.x - passer.pos.x) * dir
+		if run > best_run:
+			best_run = run
+			best = runner.index
 	return best
 
 
@@ -821,9 +844,9 @@ func _attempt_shot(shooter: Agent) -> void:
 	var distance := shooter.pos.distance_to(Vector2(goal_x, 0.0))
 	var pressure := _nearest_opponent_distance(shooter)
 
-	var on_target_chance := 0.37 + 0.40 * shooter.finishing - distance * 0.006
-	on_target_chance -= clampf(2.0 - pressure, 0.0, 2.0) * 0.05
-	on_target_chance = clampf(on_target_chance, 0.16, 0.92)
+	var on_target_chance := 0.43 + 0.36 * shooter.finishing - distance * 0.0045
+	on_target_chance -= clampf(2.0 - pressure, 0.0, 2.0) * 0.04
+	on_target_chance = clampf(on_target_chance, 0.18, 0.90)
 
 	var outcome := "miss"
 	var target_x := goal_x + dir * 0.55
@@ -839,9 +862,9 @@ func _attempt_shot(shooter: Agent) -> void:
 		if goalkeeper != null:
 			keeper_positioning = goalkeeper.positioning
 		var corner_factor := absf(target_z) / GOAL_HALF_WIDTH
-		var save_chance := 0.31 + 0.45 * keeper_positioning - 0.24 * shooter.finishing
-		save_chance -= 0.16 * corner_factor
-		save_chance += distance * 0.004
+		var save_chance := 0.26 + 0.45 * keeper_positioning - 0.25 * shooter.finishing
+		save_chance -= 0.18 * corner_factor
+		save_chance += distance * 0.003
 		save_chance = clampf(save_chance, 0.06, 0.85)
 
 		if _rng.randf() < save_chance:
