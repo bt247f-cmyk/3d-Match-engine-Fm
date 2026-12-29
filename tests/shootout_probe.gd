@@ -156,6 +156,7 @@ func _test_ui_and_flow(failures: Array[String]) -> void:
 	if game.get_selected_zone() != 2:
 		failures.append("tapping a target zone did not select it")
 	power_slider.value = 85.0
+	power_slider.value_changed.emit(power_slider.value)
 	if power_label.text != "85%":
 		failures.append("power label was %s after setting 85" % power_label.text)
 	if absf(game.get_power() - 0.85) > 0.001:
@@ -527,6 +528,7 @@ func _test_launch_integrations(failures: Array[String]) -> void:
 	})
 	var launched = SHOOTOUT_SCENE.instantiate()
 	root.add_child(launched)
+	launched._ready()
 	launched.set_process(false)
 	var launched_home: Label = launched.find_child("ShootoutHomeLabel", true, false)
 	var launched_away: Label = launched.find_child("ShootoutAwayLabel", true, false)
