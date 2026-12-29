@@ -55,10 +55,12 @@ var _initial_pressing: Array[String] = ["balanced", "balanced"]
 var _substitutions_used := [0, 0]
 var _bench: Array = [[], []]
 var _starting_lineups: Array = [[], []]
+var _player_stats := {}
 var _football
 var _rng := RandomNumberGenerator.new()
 var _accumulator := 0.0
 var _tackle_cooldown := 0.0
+var _flight_kicker_key := ""
 
 var _ball_pos := Vector2.ZERO
 var _ball_altitude := BALL_RADIUS
@@ -110,6 +112,7 @@ class Agent:
 	var decision_timer := 0.0
 	var is_gk := false
 	var fatigue := 0.0
+	var stats_key := ""
 
 
 func _ready() -> void:
@@ -181,6 +184,7 @@ func setup(
 		_agents.append(agent)
 		_starting_lineups[team].append({
 			"number": agent.number,
+			"role": agent.role,
 			"pace": agent.pace,
 			"passing": agent.passing,
 			"finishing": agent.finishing,
@@ -341,6 +345,7 @@ func _reset_match_state() -> void:
 	_shot_events.clear()
 	_substitutions_used[0] = 0
 	_substitutions_used[1] = 0
+	_player_stats.clear()
 
 	_ball_pos = Vector2.ZERO
 	_ball_altitude = BALL_RADIUS
@@ -363,6 +368,66 @@ func _reset_match_state() -> void:
 		agent.decision_timer = 0.0
 		agent.fatigue = 0.0
 
+	_init_player_stats()
+
+
+func _init_player_stats() -> void:
+	_player_stats.clear()
+	_flight_kicker_key = ""
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		var slot_index := agent.index % 11
+		var starters: Array = _starting_lineups[agent.team]
+		if slot_index >= starters.size():
+			agent.stats_key = ""
+			continue
+		var starter: Dictionary = starters[slot_index]
+		var key := _starter_stats_key(agent.team, slot_index)
+		agent.stats_key = key
+		_player_stats[key] = _make_player_stat(
+			key,
+			agent.team,
+			int(starter["number"]),
+			String(starter.get("role", agent.role))
+		)
+
+
+func _starter_stats_key(team: int, slot_index: int) -> String:
+	return "S%d_%d" % [team, slot_index]
+
+
+func _make_player_stat(key: String, team: int, number: int, role: String) -> Dictionary:
+	return {
+		"key": key,
+		"team": team,
+		"number": number,
+		"role": role,
+		"seconds": 0.0,
+		"touches": 0,
+		"passes_attempted": 0,
+		"passes_completed": 0,
+		"shots": 0,
+		"shots_on_target": 0,
+		"tackles": 0,
+		"goals": 0,
+		"saves": 0,
+	}
+
+
+func _stat_for_agent(agent: Agent) -> Dictionary:
+	if agent == null:
+		return {}
+	var key := agent.stats_key
+	if key.is_empty() or not _player_stats.has(key):
+		return {}
+	return _player_stats[key]
+
+
+func _stat_for_key(key: String) -> Dictionary:
+	if key.is_empty() or not _player_stats.has(key):
+		return {}
+	return _player_stats[key]
+
 
 func _clear_flight() -> void:
 	_ball_in_flight = false
@@ -380,6 +445,7 @@ func _clear_flight() -> void:
 	_flight_kicker = -1
 	_flight_team = -1
 	_flight_offside = false
+	_flight_kicker_key = ""
 
 
 func set_simulation_speed(speed: float) -> void:
@@ -514,6 +580,14 @@ func substitute_player(team: int, out_index: int, bench_index: int) -> bool:
 	if bool(incoming.get("used", false)):
 		return false
 
+	var incoming_key := "B%d_%d_%d" % [team, int(incoming["number"]), bench_index]
+	_player_stats[incoming_key] = _make_player_stat(
+		incoming_key,
+		team,
+		int(incoming["number"]),
+		String(incoming["role"])
+	)
+	agent.stats_key = incoming_key
 	agent.number = int(incoming["number"])
 	agent.pace = float(incoming["pace"])
 	agent.passing = float(incoming["passing"])
@@ -565,6 +639,7 @@ func _reset_tactics_and_squads() -> void:
 			agent.finishing = float(starter["finishing"])
 			agent.positioning = float(starter["positioning"])
 			agent.fatigue = 0.0
+			agent.stats_key = _starter_stats_key(agent.team, slot_index)
 			_update_number_label(agent)
 		agent.state = AIState.GOALKEEPER_SAVE if agent.is_gk else AIState.SUPPORT
 		agent.state_timer = 0.0
@@ -639,6 +714,77 @@ func get_shot_events() -> Array:
 	return _shot_events.duplicate(true)
 
 
+func get_player_analysis(team: int) -> Array:
+	var result: Array = []
+	if team < 0 or team > 1:
+		return result
+	for key in _player_stats.keys():
+		var stat: Dictionary = _player_stats[key]
+		if int(stat["team"]) != team:
+			continue
+		var rating := _calculate_player_rating(stat)
+		var attempts := int(stat["passes_attempted"])
+		var completed := int(stat["passes_completed"])
+		var accuracy := 0
+		if attempts > 0:
+			accuracy = int(round(float(completed) / float(attempts) * 100.0))
+		var seconds := float(stat["seconds"])
+		result.append({
+			"key": String(stat["key"]),
+			"team": team,
+			"number": int(stat["number"]),
+			"role": String(stat["role"]),
+			"minutes": int(round(seconds / 60.0)),
+			"seconds": seconds,
+			"touches": int(stat["touches"]),
+			"passes_attempted": attempts,
+			"passes_completed": completed,
+			"pass_accuracy": accuracy,
+			"shots": int(stat["shots"]),
+			"shots_on_target": int(stat["shots_on_target"]),
+			"tackles": int(stat["tackles"]),
+			"goals": int(stat["goals"]),
+			"saves": int(stat["saves"]),
+			"rating": rating,
+		})
+	result.sort_custom(func(a, b):
+		var rating_a := float(a["rating"])
+		var rating_b := float(b["rating"])
+		if absf(rating_a - rating_b) > 0.0001:
+			return rating_a > rating_b
+		if int(a["goals"]) != int(b["goals"]):
+			return int(a["goals"]) > int(b["goals"])
+		if int(a["touches"]) != int(b["touches"]):
+			return int(a["touches"]) > int(b["touches"])
+		return int(a["number"]) < int(b["number"])
+	)
+	return result
+
+
+func _calculate_player_rating(stat: Dictionary) -> float:
+	var rating := 6.0
+	var goals := int(stat.get("goals", 0))
+	var shots := int(stat.get("shots", 0))
+	var on_target := int(stat.get("shots_on_target", 0))
+	var attempts := int(stat.get("passes_attempted", 0))
+	var completed := int(stat.get("passes_completed", 0))
+	var tackles := int(stat.get("tackles", 0))
+	var saves := int(stat.get("saves", 0))
+	var touches := int(stat.get("touches", 0))
+
+	rating += float(goals) * 1.35
+	rating += float(on_target) * 0.22
+	rating -= float(maxi(shots - on_target, 0)) * 0.04
+	if attempts > 0:
+		var accuracy := float(completed) / float(attempts)
+		rating += (accuracy - 0.5) * 1.1
+	rating += float(completed) * 0.012
+	rating += float(tackles) * 0.16
+	rating += float(saves) * 0.32
+	rating += minf(float(touches) * 0.006, 0.45)
+	return clampf(rating, 1.0, 10.0)
+
+
 func _calculate_xg(distance: float, lateral: float) -> float:
 	var angle_factor := 1.0 - clampf(absf(lateral) / 32.0, 0.0, 0.45)
 	return clampf(1.05 * exp(-distance / 9.0) * angle_factor, 0.01, 0.85)
@@ -662,7 +808,14 @@ func _simulation_tick(dt: float) -> void:
 	if is_finished:
 		return
 
+	var elapsed := minf(dt * MATCH_CLOCK_RATE, maxf(match_duration - match_time, 0.0))
 	match_time = minf(match_time + dt * MATCH_CLOCK_RATE, match_duration)
+	if elapsed > 0.0:
+		for i in range(_agents.size()):
+			var active_agent: Agent = _agents[i]
+			var active_stat := _stat_for_agent(active_agent)
+			if not active_stat.is_empty():
+				active_stat["seconds"] = float(active_stat["seconds"]) + elapsed
 	if match_time >= match_duration:
 		is_finished = true
 		_restart_active = false
@@ -885,6 +1038,9 @@ func _tick_restart(dt: float) -> void:
 	_ball_possession_team = holder.team
 	_ball_pos = holder.pos
 	_ball_altitude = BALL_RADIUS
+	var holder_stat := _stat_for_agent(holder)
+	if not holder_stat.is_empty():
+		holder_stat["touches"] = int(holder_stat["touches"]) + 1
 	_execute_restart(kind, holder)
 
 
@@ -1117,6 +1273,9 @@ func _start_pass(passer: Agent, receiver_index: int, lofted: bool, cross: bool, 
 		return
 
 	_passes_attempted[passer.team] += 1
+	var passer_stat := _stat_for_agent(passer)
+	if not passer_stat.is_empty():
+		passer_stat["passes_attempted"] = int(passer_stat["passes_attempted"]) + 1
 
 	var dir := _attack_dir(passer.team)
 	var distance := passer.pos.distance_to(receiver.pos)
@@ -1217,6 +1376,7 @@ func _start_pass(passer: Agent, receiver_index: int, lofted: bool, cross: bool, 
 	_flight_duration = clampf(flight_distance / speed, minimum_duration, 2.4)
 	_flight_receiver = flight_receiver
 	_flight_kicker = passer.index
+	_flight_kicker_key = passer.stats_key
 	_flight_team = passer.team
 	_flight_offside = offside and outcome == "complete"
 
@@ -1295,6 +1455,7 @@ func _attempt_shot(shooter: Agent) -> void:
 	_flight_duration = clampf(flight_distance / shot_speed, 0.24, 1.25)
 	_flight_receiver = -1
 	_flight_kicker = shooter.index
+	_flight_kicker_key = shooter.stats_key
 	_flight_team = team
 	_flight_offside = false
 
@@ -1307,6 +1468,11 @@ func _attempt_shot(shooter: Agent) -> void:
 	shooter.state = AIState.SHOOT
 	shooter.state_timer = 0.55
 	shooter.decision_timer = 0.0
+	var shooter_stat := _stat_for_agent(shooter)
+	if not shooter_stat.is_empty():
+		shooter_stat["shots"] = int(shooter_stat["shots"]) + 1
+		if outcome == "goal" or outcome == "save":
+			shooter_stat["shots_on_target"] = int(shooter_stat["shots_on_target"]) + 1
 	if team == 0:
 		home_shots += 1
 	else:
@@ -1348,6 +1514,9 @@ func _try_tackle(carrier: Agent) -> void:
 	tackle_chance = clampf(tackle_chance, 0.10, 0.72)
 
 	if _rng.randf() < tackle_chance:
+		var defender_stat := _stat_for_agent(defender)
+		if not defender_stat.is_empty():
+			defender_stat["tackles"] = int(defender_stat["tackles"]) + 1
 		_give_ball_to(best)
 		_tackle_cooldown = 1.0
 		match_event.emit("tackle", defender.team, defender.number, carrier.number)
@@ -1357,6 +1526,10 @@ func _give_ball_to(index: int) -> void:
 	var agent := _agent_at(index)
 	if agent == null:
 		return
+
+	var touch_stat := _stat_for_agent(agent)
+	if not touch_stat.is_empty():
+		touch_stat["touches"] = int(touch_stat["touches"]) + 1
 
 	_ball_owner = index
 	_ball_in_flight = false
@@ -1418,16 +1591,20 @@ func _resolve_flight() -> void:
 	var team := _flight_team
 	var offside := _flight_offside
 	var kicker := _flight_kicker
+	var kicker_key := _flight_kicker_key
 	var landing := _flight_to
 
 	_clear_flight()
 
 	if kind == "shot":
-		_resolve_shot(outcome, team, kicker)
+		_resolve_shot(outcome, team, kicker, kicker_key)
 		return
 
 	if outcome == "complete":
 		_passes_completed[team] += 1
+		var kicker_stat := _stat_for_key(kicker_key)
+		if not kicker_stat.is_empty():
+			kicker_stat["passes_completed"] = int(kicker_stat["passes_completed"]) + 1
 		if receiver_index < 0:
 			receiver_index = _nearest_agent_to(landing, team, false)
 		var receiver := _agent_at(receiver_index)
@@ -1465,12 +1642,15 @@ func _resolve_flight() -> void:
 		_give_ball_to(fallback)
 
 
-func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
+func _resolve_shot(outcome: String, team: int, kicker_index: int, kicker_key: String = "") -> void:
 	var defending_team := 1 - team
 	var gk_index := _goalkeeper_index(defending_team)
 	var shooter := _agent_at(kicker_index)
+	var kicker_stat := _stat_for_key(kicker_key)
 	var shooter_number := 0
-	if shooter != null:
+	if not kicker_stat.is_empty():
+		shooter_number = int(kicker_stat["number"])
+	elif shooter != null:
 		shooter_number = shooter.number
 
 	if outcome == "goal":
@@ -1478,6 +1658,8 @@ func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
 			home_score += 1
 		else:
 			away_score += 1
+		if not kicker_stat.is_empty():
+			kicker_stat["goals"] = int(kicker_stat["goals"]) + 1
 		match_event.emit("goal", team, shooter_number, 0)
 		var goal_minute := mini(int(match_time / 60.0) + 1, 90)
 		_goalscorers.append({"team": team, "number": shooter_number, "minute": goal_minute})
@@ -1486,6 +1668,9 @@ func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
 	elif outcome == "save":
 		var keeper := _agent_at(gk_index)
 		if keeper != null:
+			var keeper_stat := _stat_for_agent(keeper)
+			if not keeper_stat.is_empty():
+				keeper_stat["saves"] = int(keeper_stat["saves"]) + 1
 			match_event.emit("save", defending_team, keeper.number, shooter_number)
 			var hold_spot := keeper.pos + Vector2(_attack_dir(defending_team) * 0.45, 0.0)
 			_start_restart(RestartKind.KEEPER_HOLD, defending_team, hold_spot, 0.85)

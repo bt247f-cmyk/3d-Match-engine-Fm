@@ -3,6 +3,7 @@ extends CanvasLayer
 signal return_to_season_requested
 
 const SHOT_MAP_SCRIPT = preload("res://scripts/ShotMapView.gd")
+const ANALYSIS_SCENE = preload("res://scenes/MatchAnalysis.tscn")
 const CAMERA_PRESETS := [
 	{"id": "tv", "label": "TV Broadcast", "node": "TVBroadcastButton"},
 	{"id": "topdown", "label": "Tactical Top-Down", "node": "TopDownButton"},
@@ -55,6 +56,7 @@ var _summary_home_scorers: Label
 var _summary_away_scorers: Label
 var _return_to_season_button: Button
 var _season_mode := false
+var _analysis_screen
 
 var _stats_button: Button
 var _stats_overlay: Control
@@ -774,11 +776,22 @@ func _build_summary_overlay(root: Control) -> void:
 	_return_to_season_button.pressed.connect(_on_return_to_season_pressed)
 	layout.add_child(_return_to_season_button)
 
-	var restart_button := _make_button("Restart Match", "FullTimeRestartButton", 14, Vector2(0.0, 44.0))
+	var action_row := HBoxContainer.new()
+	action_row.name = "FullTimeActionRow"
+	action_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	action_row.add_theme_constant_override("separation", 6)
+	layout.add_child(action_row)
+
+	var analysis_button := _make_button("Match Analysis", "FullTimeAnalysisButton", 13, Vector2(0.0, 44.0))
+	analysis_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_toggle_button(analysis_button, true)
+	analysis_button.pressed.connect(_on_analysis_pressed)
+	action_row.add_child(analysis_button)
+
+	var restart_button := _make_button("Restart Match", "FullTimeRestartButton", 13, Vector2(0.0, 44.0))
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_toggle_button(restart_button, true)
 	restart_button.pressed.connect(_on_restart_pressed)
-	layout.add_child(restart_button)
+	action_row.add_child(restart_button)
 
 
 func _add_summary_stat_row(parent: Control, title_text: String) -> Array:
@@ -1157,6 +1170,7 @@ func _on_resume_pressed() -> void:
 func _on_restart_pressed() -> void:
 	_tactics_open = false
 	_set_stats_open(false)
+	_close_analysis()
 	if _simulation != null and _simulation.has_method("reset_match"):
 		_simulation.reset_match()
 	if _previous_commentary != null:
@@ -1184,6 +1198,32 @@ func _on_match_finished() -> void:
 
 func _on_return_to_season_pressed() -> void:
 	return_to_season_requested.emit()
+
+
+func _on_analysis_pressed() -> void:
+	if _simulation == null:
+		return
+	if _analysis_screen != null:
+		_close_analysis()
+		return
+	var screen = ANALYSIS_SCENE.instantiate()
+	screen.name = "MatchAnalysis"
+	add_child(screen)
+	screen.setup(_simulation, _team_names[0], _team_names[1])
+	screen.closed.connect(_on_analysis_closed)
+	_analysis_screen = screen
+
+
+func _on_analysis_closed() -> void:
+	_close_analysis()
+
+
+func _close_analysis() -> void:
+	if _analysis_screen == null:
+		return
+	if is_instance_valid(_analysis_screen):
+		_analysis_screen.queue_free()
+	_analysis_screen = null
 
 
 func _on_tactics_pressed() -> void:

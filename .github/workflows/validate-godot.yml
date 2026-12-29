@@ -65,3 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path . --script res://tests/season_probe.gd
+
+      - name: Run player analysis probe
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/analysis_probe.gd
