@@ -1,0 +1,47 @@
+name: Validate Godot project
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download latest Godot
+        run: |
+          set -euo pipefail
+          RELEASE_JSON=$(curl -fsSL https://api.github.com/repos/godotengine/godot/releases/latest)
+          URL=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[].browser_download_url | select(endswith("_linux.x86_64.zip"))' | head -n 1)
+          if [ -z "$URL" ]; then
+            echo "No Godot Linux build found"
+            exit 1
+          fi
+          echo "Using $URL"
+          curl -fsSL -o /tmp/godot.zip "$URL"
+          mkdir -p /tmp/godot
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          BIN=$(find /tmp/godot -maxdepth 1 -type f -name 'Godot_v*linux.x86_64' | head -n 1)
+          chmod +x "$BIN"
+          echo "GODOT_BIN=$BIN" >> "$GITHUB_ENV"
+
+      - name: Import project and parse scripts
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --editor --quit 2>&1 | tee /tmp/godot-import.log
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script" /tmp/godot-import.log; then
+            echo "Godot reported script errors while importing."
+            exit 1
+          fi
+
+      - name: Run main scene smoke test
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --quit-after 30 2>&1 | tee /tmp/godot-run.log
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Node not found|Invalid call|Invalid access" /tmp/godot-run.log; then
+            echo "Godot reported errors while starting the main scene."
+            exit 1
+          fi
