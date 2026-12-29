@@ -7,6 +7,7 @@ const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 const SETUP_SCENE = preload("res://scenes/MatchSetup.tscn")
 const SEASON_MANAGER = preload("res://scripts/SeasonManager.gd")
 const SHOOTOUT_SCRIPT = preload("res://scripts/PenaltyShootout.gd")
+const AUDIO_SCRIPT = preload("res://scripts/StadiumAudio.gd")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -29,6 +30,7 @@ var football
 var broadcast_camera
 var simulation
 var match_hud
+var stadium_audio
 var _player_nodes: Array = []
 var _setup_screen
 var _match_started := false
@@ -651,8 +653,18 @@ func _build_hud() -> void:
 		broadcast_camera,
 		_home_team_name,
 		_away_team_name,
-		_season_mode
+		_season_mode,
+		stadium_audio
 	)
+
+
+func _build_stadium_audio() -> void:
+	if simulation == null:
+		return
+	stadium_audio = AUDIO_SCRIPT.new()
+	stadium_audio.name = "StadiumAudio"
+	add_child(stadium_audio)
+	stadium_audio.setup(simulation)
 
 
 func _show_setup_screen() -> void:
@@ -728,6 +740,7 @@ func _start_match_from_config(config: Dictionary, season_mode: bool) -> void:
 
 	_build_players()
 	_start_simulation()
+	_build_stadium_audio()
 	if _season_mode and simulation != null:
 		if not simulation.match_finished.is_connected(_on_season_match_finished):
 			simulation.match_finished.connect(_on_season_match_finished)

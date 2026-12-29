@@ -75,3 +75,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path . --script res://tests/shootout_probe.gd
+
+      - name: Run stadium audio probe
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/audio_probe.gd

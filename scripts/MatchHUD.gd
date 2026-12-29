@@ -59,6 +59,9 @@ var _return_to_season_button: Button
 var _shootout_button: Button
 var _season_mode := false
 var _analysis_screen
+var _audio
+var _muted := false
+var _mute_button: Button
 
 var _stats_button: Button
 var _stats_overlay: Control
@@ -100,15 +103,21 @@ func setup(
 	camera_node,
 	home_name: String = "HOME",
 	away_name: String = "AWAY",
-	season_mode: bool = false
+	season_mode: bool = false,
+	audio_node = null
 ) -> void:
 	_ensure_built()
 	_simulation = simulation_node
 	_camera = camera_node
 	_season_mode = season_mode
+	_audio = audio_node
+	if _audio != null and _audio.has_signal("mute_changed"):
+		if not _audio.mute_changed.is_connected(_on_audio_mute_changed):
+			_audio.mute_changed.connect(_on_audio_mute_changed)
 	_team_names[0] = _clean_team_name(home_name, "HOME")
 	_team_names[1] = _clean_team_name(away_name, "AWAY")
 	_apply_team_names()
+	_sync_mute_button()
 	if _return_to_season_button != null:
 		_return_to_season_button.visible = _season_mode
 
@@ -286,7 +295,20 @@ func _build_scoreboard(root: Control) -> void:
 	_timer_label = _make_label("0:00", 16, Color(0.82, 0.93, 0.89, 1.0))
 	_timer_label.name = "TimerLabel"
 	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	layout.add_child(_timer_label)
+	_timer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var timer_row := HBoxContainer.new()
+	timer_row.name = "TimerRow"
+	timer_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	timer_row.add_theme_constant_override("separation", 4)
+	layout.add_child(timer_row)
+	var timer_spacer := _make_label("", 10, Color(1.0, 1.0, 1.0, 0.0))
+	timer_spacer.custom_minimum_size = Vector2(64.0, 0.0)
+	timer_row.add_child(timer_spacer)
+	timer_row.add_child(_timer_label)
+	_mute_button = _make_button("Crowd On", "MuteButton", 9, Vector2(64.0, 26.0))
+	_mute_button.tooltip_text = "Toggle stadium crowd audio"
+	_mute_button.pressed.connect(_on_mute_pressed)
+	timer_row.add_child(_mute_button)
 
 	var speed_row := HBoxContainer.new()
 	speed_row.name = "SpeedRow"
@@ -1207,6 +1229,32 @@ func _on_match_finished() -> void:
 
 func _on_return_to_season_pressed() -> void:
 	return_to_season_requested.emit()
+
+
+func _on_mute_pressed() -> void:
+	if _audio != null and _audio.has_method("toggle_muted"):
+		_audio.toggle_muted()
+	else:
+		_muted = not _muted
+	_sync_mute_button()
+
+
+func _on_audio_mute_changed(_muted_value: bool) -> void:
+	_sync_mute_button()
+
+
+func _is_muted_state() -> bool:
+	if _audio != null and _audio.has_method("is_muted"):
+		return bool(_audio.is_muted())
+	return _muted
+
+
+func _sync_mute_button() -> void:
+	if _mute_button == null:
+		return
+	_muted = _is_muted_state()
+	_mute_button.text = "Crowd Off" if _muted else "Crowd On"
+	_style_toggle_button(_mute_button, not _muted)
 
 
 func _on_shootout_pressed() -> void:

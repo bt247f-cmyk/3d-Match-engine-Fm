@@ -714,6 +714,16 @@ func get_shot_events() -> Array:
 	return _shot_events.duplicate(true)
 
 
+func get_attack_pressure() -> float:
+	if not _initialized or is_finished:
+		return 0.0
+	var ball_pos := _ball_pos
+	if _ball_in_flight:
+		ball_pos = _flight_to
+	var progress := clampf((absf(ball_pos.x) - 10.0) / (HALF_LENGTH - 10.0), 0.0, 1.0)
+	return progress
+
+
 func get_player_analysis(team: int) -> Array:
 	var result: Array = []
 	if team < 0 or team > 1:
