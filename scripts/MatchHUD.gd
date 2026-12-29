@@ -27,14 +27,15 @@ var _last_home_score := -1
 var _last_away_score := -1
 var _last_clock_text := ""
 var _last_speed := -1.0
+var _built := false
 
 
 func _ready() -> void:
-	_init_styles()
-	_build_interface()
+	_ensure_built()
 
 
 func setup(simulation_node, camera_node) -> void:
+	_ensure_built()
 	_simulation = simulation_node
 	_camera = camera_node
 
@@ -72,6 +73,14 @@ func _process(_delta: float) -> void:
 	var speed := float(_simulation.simulation_speed)
 	if absf(speed - _last_speed) > 0.01:
 		_sync_speed_buttons(speed)
+
+
+func _ensure_built() -> void:
+	if _built:
+		return
+	_built = true
+	_init_styles()
+	_build_interface()
 
 
 func _sync_scoreboard() -> void:
