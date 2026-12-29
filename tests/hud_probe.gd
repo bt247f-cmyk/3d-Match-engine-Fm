@@ -5,11 +5,17 @@ const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 
 class MockSimulation extends RefCounted:
 	signal match_event(event_type: String, team: int, player_number: int, other_number: int)
+	signal match_finished()
 
 	var home_score := 0
 	var away_score := 0
 	var simulation_speed := 1.0
 	var match_time := 0.0
+	var is_paused := false
+	var is_finished := false
+	var shots := [0, 0]
+	var possession := [50, 50]
+	var goalscorers: Array = []
 
 	func get_clock_text() -> String:
 		var total := int(floor(match_time))
@@ -22,6 +28,35 @@ class MockSimulation extends RefCounted:
 			simulation_speed = 2.0
 		else:
 			simulation_speed = 4.0
+
+	func pause_match() -> void:
+		is_paused = true
+
+	func resume_match() -> void:
+		is_paused = false
+
+	func reset_match() -> void:
+		home_score = 0
+		away_score = 0
+		match_time = 0.0
+		is_paused = false
+		is_finished = false
+		shots = [0, 0]
+		possession = [50, 50]
+		goalscorers.clear()
+
+	func get_shots(team: int) -> int:
+		if team < 0 or team > 1:
+			return 0
+		return int(shots[team])
+
+	func get_possession_percent(team: int) -> int:
+		if team < 0 or team > 1:
+			return 0
+		return int(possession[team])
+
+	func get_goalscorers() -> Array:
+		return goalscorers.duplicate(true)
 
 
 class MockCamera extends RefCounted:
@@ -124,6 +159,93 @@ func _initialize() -> void:
 			failures.append("goal commentary was %s" % latest_label.text)
 		if previous_label.text != "Save by HOME No. 1!":
 			failures.append("previous commentary after goal was %s" % previous_label.text)
+
+		var pause_button: Button = hud.find_child("PauseButton", true, false)
+		var pause_overlay: Control = hud.find_child("PauseOverlay", true, false)
+		var resume_button: Button = hud.find_child("PauseResumeButton", true, false)
+		var pause_restart_button: Button = hud.find_child("PauseRestartButton", true, false)
+		if pause_button == null or pause_overlay == null or resume_button == null or pause_restart_button == null:
+			failures.append("pause controls are missing")
+		else:
+			pause_button.pressed.emit()
+			if not simulation.is_paused:
+				failures.append("pause button did not pause the simulation")
+			if not pause_overlay.visible:
+				failures.append("pause overlay did not appear")
+			if pause_button.text != "Resume":
+				failures.append("pause button label was %s while paused" % pause_button.text)
+
+			resume_button.pressed.emit()
+			if simulation.is_paused:
+				failures.append("resume button did not resume the simulation")
+			if pause_overlay.visible:
+				failures.append("pause overlay did not hide after resuming")
+			if pause_button.text != "Pause":
+				failures.append("pause button label was %s after resuming" % pause_button.text)
+
+			pause_button.pressed.emit()
+			simulation.home_score = 4
+			pause_restart_button.pressed.emit()
+			if simulation.is_paused:
+				failures.append("restart from pause left the simulation paused")
+			if pause_overlay.visible:
+				failures.append("pause overlay stayed visible after restart")
+			if score_label.text != "0 - 0":
+				failures.append("restart did not clear the live score: %s" % score_label.text)
+			if latest_label.text != "Kick-off!":
+				failures.append("restart did not reset commentary: %s" % latest_label.text)
+
+		simulation.home_score = 3
+		simulation.away_score = 2
+		simulation.match_time = 5400.0
+		simulation.is_finished = true
+		simulation.shots = [8, 6]
+		simulation.possession = [57, 43]
+		simulation.goalscorers = [
+			{"team": 0, "number": 9, "minute": 12},
+			{"team": 1, "number": 7, "minute": 30},
+			{"team": 0, "number": 10, "minute": 55},
+			{"team": 1, "number": 11, "minute": 80},
+		]
+		simulation.match_finished.emit()
+
+		var summary_overlay: Control = hud.find_child("FullTimeOverlay", true, false)
+		var summary_score: Label = hud.find_child("FullTimeScoreLabel", true, false)
+		var home_possession: Label = hud.find_child("FullTimeHomePossession", true, false)
+		var away_possession: Label = hud.find_child("FullTimeAwayPossession", true, false)
+		var home_shots: Label = hud.find_child("FullTimeHomeShots", true, false)
+		var away_shots: Label = hud.find_child("FullTimeAwayShots", true, false)
+		var home_scorers: Label = hud.find_child("FullTimeHomeScorers", true, false)
+		var away_scorers: Label = hud.find_child("FullTimeAwayScorers", true, false)
+		var full_restart: Button = hud.find_child("FullTimeRestartButton", true, false)
+
+		if summary_overlay == null or summary_score == null or home_possession == null or away_possession == null or home_shots == null or away_shots == null or home_scorers == null or away_scorers == null or full_restart == null:
+			failures.append("full-time summary controls are missing")
+		else:
+			if not summary_overlay.visible:
+				failures.append("full-time summary did not appear")
+			if summary_score.text != "3 - 2":
+				failures.append("summary score was %s" % summary_score.text)
+			if home_possession.text != "57%" or away_possession.text != "43%":
+				failures.append("summary possession was %s / %s" % [home_possession.text, away_possession.text])
+			if home_shots.text != "8" or away_shots.text != "6":
+				failures.append("summary shots were %s / %s" % [home_shots.text, away_shots.text])
+			if home_scorers.text != "HOME: No. 9 12', No. 10 55'":
+				failures.append("home scorers summary was %s" % home_scorers.text)
+			if away_scorers.text != "AWAY: No. 7 30', No. 11 80'":
+				failures.append("away scorers summary was %s" % away_scorers.text)
+
+			full_restart.pressed.emit()
+			if simulation.is_finished:
+				failures.append("full-time restart did not clear finished state")
+			if summary_overlay.visible:
+				failures.append("full-time summary stayed visible after restart")
+			if score_label.text != "0 - 0":
+				failures.append("full-time restart did not clear the score: %s" % score_label.text)
+			if timer_label.text != "0:00":
+				failures.append("full-time restart did not reset the timer: %s" % timer_label.text)
+			if latest_label.text != "Kick-off!":
+				failures.append("full-time restart did not reset commentary: %s" % latest_label.text)
 
 	print("HUD_PROBE score=%s timer=%s latest=%s" % [
 		score_label.text if score_label != null else "missing",

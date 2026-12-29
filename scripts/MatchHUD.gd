@@ -15,6 +15,17 @@ var _timer_label: Label
 var _latest_commentary: Label
 var _previous_commentary: Label
 
+var _pause_button: Button
+var _pause_overlay: Control
+var _summary_overlay: Control
+var _summary_score_label: Label
+var _summary_home_possession: Label
+var _summary_away_possession: Label
+var _summary_home_shots: Label
+var _summary_away_shots: Label
+var _summary_home_scorers: Label
+var _summary_away_scorers: Label
+
 var _speed_buttons: Dictionary = {}
 var _camera_buttons: Dictionary = {}
 
@@ -43,6 +54,10 @@ func setup(simulation_node, camera_node) -> void:
 		if not _simulation.match_event.is_connected(_on_match_event):
 			_simulation.match_event.connect(_on_match_event)
 
+	if _simulation != null and _simulation.has_signal("match_finished"):
+		if not _simulation.match_finished.is_connected(_on_match_finished):
+			_simulation.match_finished.connect(_on_match_finished)
+
 	if _camera != null and _camera.has_signal("preset_changed"):
 		if not _camera.preset_changed.is_connected(_on_camera_preset_changed):
 			_camera.preset_changed.connect(_on_camera_preset_changed)
@@ -51,6 +66,9 @@ func setup(simulation_node, camera_node) -> void:
 	_sync_scoreboard()
 	if _simulation != null:
 		_sync_speed_buttons(float(_simulation.simulation_speed))
+		_sync_pause_state()
+		if _simulation.get("is_finished") == true:
+			_on_match_finished()
 
 
 func _process(_delta: float) -> void:
@@ -132,6 +150,8 @@ func _build_interface() -> void:
 	_build_scoreboard(root)
 	_build_camera_switcher(root)
 	_build_commentary_ticker(root)
+	_build_pause_overlay(root)
+	_build_summary_overlay(root)
 
 
 func _build_scoreboard(root: Control) -> void:
@@ -199,7 +219,7 @@ func _build_scoreboard(root: Control) -> void:
 	speed_row.name = "SpeedRow"
 	speed_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	speed_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	speed_row.add_theme_constant_override("separation", 6)
+	speed_row.add_theme_constant_override("separation", 4)
 	layout.add_child(speed_row)
 
 	for speed in SPEED_OPTIONS:
@@ -207,12 +227,16 @@ func _build_scoreboard(root: Control) -> void:
 		var button := _make_button(
 			"%dx" % int(speed_value),
 			"Speed%dxButton" % int(speed_value),
-			13,
-			Vector2(58.0, 36.0)
+			12,
+			Vector2(46.0, 38.0)
 		)
 		button.pressed.connect(_on_speed_pressed.bind(speed_value))
 		speed_row.add_child(button)
 		_speed_buttons[speed_value] = button
+
+	_pause_button = _make_button("Pause", "PauseButton", 12, Vector2(64.0, 38.0))
+	_pause_button.pressed.connect(_on_pause_pressed)
+	speed_row.add_child(_pause_button)
 
 
 func _build_camera_switcher(root: Control) -> void:
@@ -305,6 +329,247 @@ func _build_commentary_ticker(root: Control) -> void:
 	layout.add_child(_previous_commentary)
 
 
+func _build_pause_overlay(root: Control) -> void:
+	_pause_overlay = Control.new()
+	_pause_overlay.name = "PauseOverlay"
+	_pause_overlay.visible = false
+	_pause_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_pause_overlay)
+	_pause_overlay.anchor_left = 0.0
+	_pause_overlay.anchor_top = 0.0
+	_pause_overlay.anchor_right = 1.0
+	_pause_overlay.anchor_bottom = 1.0
+	_pause_overlay.offset_left = 0.0
+	_pause_overlay.offset_top = 0.0
+	_pause_overlay.offset_right = 0.0
+	_pause_overlay.offset_bottom = 0.0
+
+	var backdrop := ColorRect.new()
+	backdrop.name = "PauseBackdrop"
+	backdrop.color = Color(0.01, 0.02, 0.04, 0.48)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_overlay.add_child(backdrop)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.offset_left = 0.0
+	backdrop.offset_top = 0.0
+	backdrop.offset_right = 0.0
+	backdrop.offset_bottom = 0.0
+
+	var panel := PanelContainer.new()
+	panel.name = "PausePanel"
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -136.0
+	panel.offset_top = -108.0
+	panel.offset_right = 136.0
+	panel.offset_bottom = 108.0
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color(0.035, 0.055, 0.075, 0.97),
+			Color(1.0, 1.0, 1.0, 0.2),
+			18.0,
+			16.0,
+			18
+		)
+	)
+	_pause_overlay.add_child(panel)
+
+	var layout := VBoxContainer.new()
+	layout.name = "PauseLayout"
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_theme_constant_override("separation", 10)
+	panel.add_child(layout)
+
+	var title := _make_label("PAUSED", 26, Color(0.97, 0.99, 0.98, 1.0))
+	title.name = "PauseTitle"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(title)
+
+	var subtitle := _make_label("Simulation frozen", 12, Color(0.78, 0.88, 0.85, 0.82))
+	subtitle.name = "PauseSubtitle"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(subtitle)
+
+	var resume_button := _make_button("Resume", "PauseResumeButton", 14, Vector2(0.0, 44.0))
+	resume_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_toggle_button(resume_button, true)
+	resume_button.pressed.connect(_on_resume_pressed)
+	layout.add_child(resume_button)
+
+	var restart_button := _make_button("Restart Match", "PauseRestartButton", 14, Vector2(0.0, 44.0))
+	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	restart_button.pressed.connect(_on_restart_pressed)
+	layout.add_child(restart_button)
+
+
+func _build_summary_overlay(root: Control) -> void:
+	_summary_overlay = Control.new()
+	_summary_overlay.name = "FullTimeOverlay"
+	_summary_overlay.visible = false
+	_summary_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_summary_overlay)
+	_summary_overlay.anchor_left = 0.0
+	_summary_overlay.anchor_top = 0.0
+	_summary_overlay.anchor_right = 1.0
+	_summary_overlay.anchor_bottom = 1.0
+	_summary_overlay.offset_left = 0.0
+	_summary_overlay.offset_top = 0.0
+	_summary_overlay.offset_right = 0.0
+	_summary_overlay.offset_bottom = 0.0
+
+	var backdrop := ColorRect.new()
+	backdrop.name = "FullTimeBackdrop"
+	backdrop.color = Color(0.01, 0.02, 0.04, 0.62)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_summary_overlay.add_child(backdrop)
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_top = 0.0
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.offset_left = 0.0
+	backdrop.offset_top = 0.0
+	backdrop.offset_right = 0.0
+	backdrop.offset_bottom = 0.0
+
+	var panel := PanelContainer.new()
+	panel.name = "FullTimePanel"
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -150.0
+	panel.offset_top = -168.0
+	panel.offset_right = 150.0
+	panel.offset_bottom = 168.0
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color(0.035, 0.055, 0.075, 0.98),
+			Color(1.0, 1.0, 1.0, 0.2),
+			16.0,
+			12.0,
+			18
+		)
+	)
+	_summary_overlay.add_child(panel)
+
+	var layout := VBoxContainer.new()
+	layout.name = "FullTimeLayout"
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_theme_constant_override("separation", 6)
+	panel.add_child(layout)
+
+	var title := _make_label("FULL TIME", 22, Color(0.97, 0.99, 0.98, 1.0))
+	title.name = "FullTimeTitle"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(title)
+
+	var score_row := HBoxContainer.new()
+	score_row.name = "FullTimeScoreRow"
+	score_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	score_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	score_row.add_theme_constant_override("separation", 10)
+	score_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(score_row)
+
+	var home_label := _make_label("HOME", 13, Color(1.0, 0.42, 0.38, 1.0))
+	home_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	home_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	score_row.add_child(home_label)
+
+	_summary_score_label = _make_label("0 - 0", 26, Color(0.97, 0.99, 0.98, 1.0))
+	_summary_score_label.name = "FullTimeScoreLabel"
+	_summary_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	score_row.add_child(_summary_score_label)
+
+	var away_label := _make_label("AWAY", 13, Color(0.43, 0.66, 1.0, 1.0))
+	away_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	away_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	score_row.add_child(away_label)
+
+	var header_row := HBoxContainer.new()
+	header_row.name = "FullTimeHeaderRow"
+	header_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.add_theme_constant_override("separation", 6)
+	layout.add_child(header_row)
+
+	var header_spacer := _make_label("", 10, Color(1.0, 1.0, 1.0, 0.0))
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_row.add_child(header_spacer)
+
+	var home_header := _make_label("HOME", 10, Color(1.0, 0.55, 0.5, 0.9))
+	home_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	home_header.custom_minimum_size = Vector2(58.0, 0.0)
+	header_row.add_child(home_header)
+
+	var away_header := _make_label("AWAY", 10, Color(0.58, 0.76, 1.0, 0.9))
+	away_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	away_header.custom_minimum_size = Vector2(58.0, 0.0)
+	header_row.add_child(away_header)
+
+	var possession_row := _add_summary_stat_row(layout, "Possession")
+	_summary_home_possession = possession_row[0]
+	_summary_away_possession = possession_row[1]
+	_summary_home_possession.name = "FullTimeHomePossession"
+	_summary_away_possession.name = "FullTimeAwayPossession"
+
+	var shots_row := _add_summary_stat_row(layout, "Shots")
+	_summary_home_shots = shots_row[0]
+	_summary_away_shots = shots_row[1]
+	_summary_home_shots.name = "FullTimeHomeShots"
+	_summary_away_shots.name = "FullTimeAwayShots"
+
+	var scorers_title := _make_label("GOALSCORERS", 10, Color(0.54, 0.90, 0.72, 0.95))
+	scorers_title.name = "FullTimeScorersTitle"
+	layout.add_child(scorers_title)
+
+	_summary_home_scorers = _make_wrapped_label(12, Color(1.0, 0.68, 0.64, 0.98))
+	_summary_home_scorers.name = "FullTimeHomeScorers"
+	layout.add_child(_summary_home_scorers)
+
+	_summary_away_scorers = _make_wrapped_label(12, Color(0.66, 0.82, 1.0, 0.98))
+	_summary_away_scorers.name = "FullTimeAwayScorers"
+	layout.add_child(_summary_away_scorers)
+
+	var restart_button := _make_button("Restart Match", "FullTimeRestartButton", 14, Vector2(0.0, 44.0))
+	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_toggle_button(restart_button, true)
+	restart_button.pressed.connect(_on_restart_pressed)
+	layout.add_child(restart_button)
+
+
+func _add_summary_stat_row(parent: Control, title_text: String) -> Array:
+	var row := HBoxContainer.new()
+	row.name = "Summary" + title_text + "Row"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+
+	var title_label := _make_label(title_text, 12, Color(0.82, 0.90, 0.88, 0.92))
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title_label)
+
+	var home_value := _make_label("0", 12, Color(0.96, 0.99, 0.97, 1.0))
+	home_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	home_value.custom_minimum_size = Vector2(58.0, 0.0)
+	row.add_child(home_value)
+
+	var away_value := _make_label("0", 12, Color(0.96, 0.99, 0.97, 1.0))
+	away_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	away_value.custom_minimum_size = Vector2(58.0, 0.0)
+	row.add_child(away_value)
+
+	return [home_value, away_value]
+
+
 func _make_label(text: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
@@ -312,6 +577,13 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return label
+
+
+func _make_wrapped_label(font_size: int, color: Color) -> Label:
+	var label := _make_label("", font_size, color)
+	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return label
 
 
@@ -406,6 +678,102 @@ func _on_camera_preset_changed(preset_id: String) -> void:
 		var button: Button = _camera_buttons[key]
 		var active := String(key) == preset_id
 		_style_toggle_button(button, active)
+
+
+func _sync_pause_state() -> void:
+	if _simulation == null:
+		return
+	var paused := bool(_simulation.get("is_paused"))
+	var finished := _simulation.get("is_finished") == true
+	if _pause_overlay != null:
+		_pause_overlay.visible = paused and not finished
+	if _pause_button != null:
+		_pause_button.text = "Resume" if paused and not finished else "Pause"
+
+
+func _on_pause_pressed() -> void:
+	if _simulation == null or _simulation.get("is_finished") == true:
+		return
+	if bool(_simulation.get("is_paused")):
+		_simulation.resume_match()
+	else:
+		_simulation.pause_match()
+	_sync_pause_state()
+
+
+func _on_resume_pressed() -> void:
+	if _simulation != null:
+		_simulation.resume_match()
+	_sync_pause_state()
+
+
+func _on_restart_pressed() -> void:
+	if _simulation != null and _simulation.has_method("reset_match"):
+		_simulation.reset_match()
+	if _previous_commentary != null:
+		_previous_commentary.text = ""
+	if _latest_commentary != null:
+		_latest_commentary.text = "Kick-off!"
+	if _summary_overlay != null:
+		_summary_overlay.visible = false
+	_sync_scoreboard()
+	if _simulation != null:
+		_sync_speed_buttons(float(_simulation.simulation_speed))
+	_sync_pause_state()
+
+
+func _on_match_finished() -> void:
+	if _simulation == null:
+		return
+	_update_summary()
+	if _summary_overlay != null:
+		_summary_overlay.visible = true
+	_sync_pause_state()
+
+
+func _update_summary() -> void:
+	if _simulation == null or _summary_score_label == null:
+		return
+	_summary_score_label.text = "%d - %d" % [
+		int(_simulation.home_score),
+		int(_simulation.away_score),
+	]
+	_summary_home_possession.text = "%d%%" % _get_possession_percent(0)
+	_summary_away_possession.text = "%d%%" % _get_possession_percent(1)
+	_summary_home_shots.text = str(_get_shot_count(0))
+	_summary_away_shots.text = str(_get_shot_count(1))
+	_summary_home_scorers.text = _format_scorers(0)
+	_summary_away_scorers.text = _format_scorers(1)
+
+
+func _get_possession_percent(team: int) -> int:
+	if _simulation != null and _simulation.has_method("get_possession_percent"):
+		return int(_simulation.get_possession_percent(team))
+	return 50
+
+
+func _get_shot_count(team: int) -> int:
+	if _simulation != null and _simulation.has_method("get_shots"):
+		return int(_simulation.get_shots(team))
+	return 0
+
+
+func _format_scorers(team: int) -> String:
+	var entries := PackedStringArray()
+	if _simulation != null and _simulation.has_method("get_goalscorers"):
+		var goals: Array = _simulation.get_goalscorers()
+		for goal in goals:
+			if int(goal.get("team", -1)) != team:
+				continue
+			var number := int(goal.get("number", 0))
+			var minute := int(goal.get("minute", 0))
+			if number > 0:
+				entries.append("No. %d %d'" % [number, minute])
+			else:
+				entries.append("%d'" % minute)
+	if entries.is_empty():
+		return "%s: -" % _team_name(team)
+	return "%s: %s" % [_team_name(team), ", ".join(entries)]
 
 
 func _on_match_event(event_type: String, team: int, player_number: int, other_number: int) -> void:

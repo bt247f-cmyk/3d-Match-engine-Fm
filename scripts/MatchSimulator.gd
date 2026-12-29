@@ -24,10 +24,15 @@ var home_score := 0
 var away_score := 0
 var match_time := 0.0
 var simulation_speed := 1.0
+var is_paused := false
 var is_finished := false
+var home_shots := 0
+var away_shots := 0
 
 var _initialized := false
 var _agents: Array = []
+var _possession_time := [0.0, 0.0]
+var _goalscorers: Array = []
 var _football
 var _rng := RandomNumberGenerator.new()
 var _accumulator := 0.0
@@ -197,10 +202,16 @@ func _assign_attributes(agent: Agent) -> void:
 func _reset_match_state() -> void:
 	home_score = 0
 	away_score = 0
+	home_shots = 0
+	away_shots = 0
 	match_time = 0.0
+	is_paused = false
 	is_finished = false
 	_accumulator = 0.0
 	_tackle_cooldown = 0.0
+	_possession_time[0] = 0.0
+	_possession_time[1] = 0.0
+	_goalscorers.clear()
 
 	_ball_pos = Vector2.ZERO
 	_ball_altitude = BALL_RADIUS
@@ -257,8 +268,58 @@ func get_clock_text() -> String:
 	return "%d:%02d" % [minutes, seconds]
 
 
-func _physics_process(delta: float) -> void:
+func pause_match() -> void:
 	if not _initialized or is_finished:
+		return
+	is_paused = true
+
+
+func resume_match() -> void:
+	is_paused = false
+
+
+func reset_match() -> void:
+	if not _initialized or _agents.is_empty():
+		return
+	_reset_match_state()
+	for i in range(_agents.size()):
+		var agent: Agent = _agents[i]
+		agent.pos = Vector2(agent.base_x * _attack_dir(agent.team), agent.base_z)
+		agent.vel = Vector2.ZERO
+		agent.target = agent.pos
+		agent.node.position = Vector3(agent.pos.x, 0.0, agent.pos.y)
+		agent.node.rotation.y = PI * 0.5 if agent.team == 0 else -PI * 0.5
+	_start_restart(RestartKind.KICKOFF, 0, Vector2.ZERO, 1.2)
+	_push_ball_visual()
+	set_physics_process(true)
+
+
+func get_shots(team: int) -> int:
+	if team == 0:
+		return home_shots
+	if team == 1:
+		return away_shots
+	return 0
+
+
+func get_possession_percent(team: int) -> int:
+	var total: float = _possession_time[0] + _possession_time[1]
+	if total <= 0.0001:
+		return 50
+	var home_percent := int(round(float(_possession_time[0]) / total * 100.0))
+	if team == 0:
+		return home_percent
+	if team == 1:
+		return 100 - home_percent
+	return 0
+
+
+func get_goalscorers() -> Array:
+	return _goalscorers.duplicate(true)
+
+
+func _physics_process(delta: float) -> void:
+	if not _initialized or is_finished or is_paused:
 		return
 
 	_accumulator += minf(delta, 0.1) * simulation_speed
@@ -283,6 +344,12 @@ func _simulation_tick(dt: float) -> void:
 		set_physics_process(false)
 		match_finished.emit()
 		return
+
+	var possession_team := _possession_team_for_shape()
+	if possession_team == 0:
+		_possession_time[0] += dt
+	elif possession_team == 1:
+		_possession_time[1] += dt
 
 	if _tackle_cooldown > 0.0:
 		_tackle_cooldown = maxf(0.0, _tackle_cooldown - dt)
@@ -912,6 +979,10 @@ func _attempt_shot(shooter: Agent) -> void:
 	shooter.state = AIState.SHOOT
 	shooter.state_timer = 0.55
 	shooter.decision_timer = 0.0
+	if team == 0:
+		home_shots += 1
+	else:
+		away_shots += 1
 	match_event.emit("shot", shooter.team, shooter.number, 0)
 
 
@@ -1067,6 +1138,8 @@ func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
 		else:
 			away_score += 1
 		match_event.emit("goal", team, shooter_number, 0)
+		var goal_minute := mini(int(match_time / 60.0) + 1, 90)
+		_goalscorers.append({"team": team, "number": shooter_number, "minute": goal_minute})
 		goal_scored.emit(team)
 		_start_restart(RestartKind.KICKOFF, defending_team, Vector2.ZERO, 1.4)
 	elif outcome == "save":

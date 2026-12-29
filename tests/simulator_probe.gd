@@ -10,6 +10,12 @@ func _initialize() -> void:
 	var total_restarts := {"kickoff": 0, "throw_in": 0, "goal_kick": 0, "offside": 0, "keeper_hold": 0}
 	var total_goals := 0
 
+	var pause_failures := _test_pause_and_reset()
+	for failure in pause_failures:
+		failures.append("pause/reset: %s" % failure)
+	if pause_failures.is_empty():
+		print("SIM_PROBE pause/reset PASS")
+
 	for seed_value in MATCH_SEEDS:
 		var result := _run_match(seed_value)
 		var match_failures: Array = result["failures"]
@@ -62,6 +68,109 @@ func _initialize() -> void:
 		for failure in failures:
 			push_error(failure)
 		quit(1)
+
+
+func _test_pause_and_reset() -> Array[String]:
+	var failures: Array[String] = []
+	var simulator = SIMULATOR_SCRIPT.new()
+	root.add_child(simulator)
+
+	var actors: Array = []
+	for index in range(22):
+		var body := CharacterBody3D.new()
+		root.add_child(body)
+		actors.append(body)
+
+	var ball := MeshInstance3D.new()
+	root.add_child(ball)
+
+	simulator.setup(actors, ball, 4242)
+	simulator.set_physics_process(false)
+	simulator.set_simulation_speed(4.0)
+
+	var initial_positions: Array[Vector3] = []
+	for body in actors:
+		initial_positions.append(body.position)
+
+	for frame in range(60):
+		simulator._physics_process(1.0 / 60.0)
+
+	simulator.pause_match()
+	if not simulator.is_paused:
+		failures.append("pause_match did not set paused state")
+	var paused_time: float = simulator.match_time
+	var paused_positions: Array[Vector3] = []
+	for body in actors:
+		paused_positions.append(body.position)
+	var paused_ball := ball.position
+
+	for frame in range(120):
+		simulator._physics_process(1.0 / 60.0)
+
+	if simulator.match_time != paused_time:
+		failures.append("clock advanced while paused")
+	for index in range(actors.size()):
+		if actors[index].position != paused_positions[index]:
+			failures.append("player %d moved while paused" % index)
+			break
+	if ball.position != paused_ball:
+		failures.append("ball moved while paused")
+
+	simulator.resume_match()
+	if simulator.is_paused:
+		failures.append("resume_match did not clear paused state")
+	for frame in range(30):
+		simulator._physics_process(1.0 / 60.0)
+	if simulator.match_time <= paused_time:
+		failures.append("clock did not resume after pause")
+
+	simulator.home_score = 2
+	simulator.away_score = 1
+	simulator.home_shots = 7
+	simulator.away_shots = 3
+	simulator._possession_time[0] = 6.0
+	simulator._possession_time[1] = 4.0
+	simulator._goalscorers.append({"team": 0, "number": 9, "minute": 23})
+
+	if simulator.get_shots(0) != 7 or simulator.get_shots(1) != 3:
+		failures.append("shot totals getter returned wrong values")
+	if simulator.get_possession_percent(0) != 60 or simulator.get_possession_percent(1) != 40:
+		failures.append("possession percentages were not 60/40")
+	if simulator.get_goalscorers().size() != 1:
+		failures.append("goalscorer list getter returned wrong size")
+
+	simulator.reset_match()
+	if simulator.is_paused:
+		failures.append("reset_match left match paused")
+	if simulator.is_finished:
+		failures.append("reset_match left match finished")
+	if simulator.home_score != 0 or simulator.away_score != 0:
+		failures.append("reset_match did not clear the score")
+	if simulator.home_shots != 0 or simulator.away_shots != 0:
+		failures.append("reset_match did not clear shots")
+	if simulator.match_time != 0.0 or simulator.get_clock_text() != "0:00":
+		failures.append("reset_match did not reset the clock")
+	if not simulator.get_goalscorers().is_empty():
+		failures.append("reset_match did not clear goalscorers")
+	if simulator.get_possession_percent(0) != 50 or simulator.get_possession_percent(1) != 50:
+		failures.append("reset_match did not reset possession")
+
+	var near_initial := 0
+	for index in range(actors.size()):
+		if actors[index].position.distance_to(initial_positions[index]) < 0.01:
+			near_initial += 1
+	if near_initial < 21:
+		failures.append("only %d players returned to their starting positions" % near_initial)
+
+	root.remove_child(simulator)
+	simulator.free()
+	for body in actors:
+		root.remove_child(body)
+		body.free()
+	root.remove_child(ball)
+	ball.free()
+
+	return failures
 
 
 func _run_match(seed_value: int) -> Dictionary:
