@@ -34,6 +34,7 @@ func _initialize() -> void:
 		])
 		print("SIM_PROBE seed=%d flights=%s" % [seed_value, str(flights)])
 		print("SIM_PROBE seed=%d restarts=%s" % [seed_value, str(restarts)])
+		print("SIM_PROBE seed=%d offside_runner_frames=%d" % [seed_value, int(result["offside_runner_frames"])])
 
 	if total_flights["pass"] < 3:
 		failures.append("too few passes: %d" % total_flights["pass"])
@@ -102,6 +103,7 @@ func _run_match(seed_value: int) -> Dictionary:
 	var was_flight := false
 	var was_restart := false
 	var last_restart_kind := 0
+	var offside_runner_frames := 0
 
 	var max_frames := 3600
 	var frames := 0
@@ -111,6 +113,11 @@ func _run_match(seed_value: int) -> Dictionary:
 
 		if ball.position.distance_to(start_ball) > 1.5:
 			ball_moved = true
+
+		if simulator._ball_owner >= 0 and not simulator._ball_in_flight and not simulator._restart_active:
+			var owner = simulator._agents[simulator._ball_owner]
+			if simulator._find_offside_runner(owner) >= 0:
+				offside_runner_frames += 1
 
 		if simulator._ball_in_flight and not was_flight:
 			var flight_kind: String = simulator._flight_kind
@@ -148,6 +155,7 @@ func _run_match(seed_value: int) -> Dictionary:
 		"moved": moved_players,
 		"flights": flights,
 		"restarts": restart_counts,
+		"offside_runner_frames": offside_runner_frames,
 	}
 
 	root.remove_child(simulator)

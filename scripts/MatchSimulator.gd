@@ -590,7 +590,7 @@ func _carrier_decide(agent: Agent) -> void:
 		_force_pass(agent, false, false)
 		return
 
-	if team_progress > 18.0:
+	if team_progress > 15.0:
 		var offside_runner := _find_offside_runner(agent)
 		if offside_runner >= 0 and _rng.randf() < 0.22:
 			_start_pass(agent, offside_runner, false, false, false)
@@ -1252,7 +1252,7 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 	if attacking and agent.role == "FWD" and ball_progress > 8.0:
 		if _ball_owner >= 0 and _ball_owner < _agents.size():
 			if _agents[_ball_owner].team == agent.team:
-				target_progress += 2.5 + 3.0 * agent.positioning
+				target_progress += 4.5 + 3.0 * agent.positioning
 
 	target_progress = clampf(target_progress, -47.0, 50.5)
 
@@ -1324,6 +1324,11 @@ func _agent_max_speed(agent: Agent) -> float:
 		return 5.0 + 2.7 * agent.pace
 	if _ball_in_flight and _flight_receiver == agent.index:
 		return 5.2 + 2.5 * agent.pace
+	if agent.role == "FWD":
+		if _ball_in_flight and _flight_team == agent.team:
+			return 5.2 + 2.8 * agent.pace
+		if _ball_owner >= 0 and _agents[_ball_owner].team == agent.team:
+			return 5.2 + 2.8 * agent.pace
 	return 4.2 + 2.3 * agent.pace
 
 
