@@ -50,3 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path . --script res://tests/simulator_probe.gd
+
+      - name: Run HUD probe
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/hud_probe.gd
