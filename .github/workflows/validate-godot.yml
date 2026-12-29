@@ -60,3 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path . --script res://tests/setup_probe.gd
+
+      - name: Run season probe
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/season_probe.gd

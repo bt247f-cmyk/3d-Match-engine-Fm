@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+signal return_to_season_requested
+
 const SHOT_MAP_SCRIPT = preload("res://scripts/ShotMapView.gd")
 const CAMERA_PRESETS := [
 	{"id": "tv", "label": "TV Broadcast", "node": "TVBroadcastButton"},
@@ -51,6 +53,8 @@ var _summary_home_shots: Label
 var _summary_away_shots: Label
 var _summary_home_scorers: Label
 var _summary_away_scorers: Label
+var _return_to_season_button: Button
+var _season_mode := false
 
 var _stats_button: Button
 var _stats_overlay: Control
@@ -91,14 +95,18 @@ func setup(
 	simulation_node,
 	camera_node,
 	home_name: String = "HOME",
-	away_name: String = "AWAY"
+	away_name: String = "AWAY",
+	season_mode: bool = false
 ) -> void:
 	_ensure_built()
 	_simulation = simulation_node
 	_camera = camera_node
+	_season_mode = season_mode
 	_team_names[0] = _clean_team_name(home_name, "HOME")
 	_team_names[1] = _clean_team_name(away_name, "AWAY")
 	_apply_team_names()
+	if _return_to_season_button != null:
+		_return_to_season_button.visible = _season_mode
 
 	if _simulation != null and _simulation.has_signal("match_event"):
 		if not _simulation.match_event.is_connected(_on_match_event):
@@ -759,6 +767,13 @@ func _build_summary_overlay(root: Control) -> void:
 	_summary_away_scorers.name = "FullTimeAwayScorers"
 	layout.add_child(_summary_away_scorers)
 
+	_return_to_season_button = _make_button("Return to Season", "ReturnToSeasonButton", 14, Vector2(0.0, 44.0))
+	_return_to_season_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_return_to_season_button.visible = false
+	_style_toggle_button(_return_to_season_button, true)
+	_return_to_season_button.pressed.connect(_on_return_to_season_pressed)
+	layout.add_child(_return_to_season_button)
+
 	var restart_button := _make_button("Restart Match", "FullTimeRestartButton", 14, Vector2(0.0, 44.0))
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_toggle_button(restart_button, true)
@@ -1165,6 +1180,10 @@ func _on_match_finished() -> void:
 	if _summary_overlay != null:
 		_summary_overlay.visible = true
 	_sync_pause_state()
+
+
+func _on_return_to_season_pressed() -> void:
+	return_to_season_requested.emit()
 
 
 func _on_tactics_pressed() -> void:

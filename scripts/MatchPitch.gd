@@ -5,6 +5,7 @@ const CAMERA_SCRIPT = preload("res://scripts/BroadcastCamera.gd")
 const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
 const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 const SETUP_SCENE = preload("res://scenes/MatchSetup.tscn")
+const SEASON_MANAGER = preload("res://scripts/SeasonManager.gd")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -30,6 +31,9 @@ var match_hud
 var _player_nodes: Array = []
 var _setup_screen
 var _match_started := false
+var _season_mode := false
+var _season_result_recorded := false
+var _season_fixture_index := -1
 
 var _home_team_name := "HOME"
 var _away_team_name := "AWAY"
@@ -54,7 +58,11 @@ func _ready() -> void:
 	_build_goals()
 	_build_ball()
 	_build_camera()
-	_show_setup_screen()
+	var season_config: Dictionary = SEASON_MANAGER.get_active_match_config()
+	if not season_config.is_empty():
+		_start_match_from_config(season_config, true)
+	else:
+		_show_setup_screen()
 
 
 func _build_environment() -> void:
@@ -637,19 +645,43 @@ func _build_hud() -> void:
 		return
 	match_hud = HUD_SCENE.instantiate()
 	add_child(match_hud)
-	match_hud.setup(simulation, broadcast_camera, _home_team_name, _away_team_name)
+	match_hud.setup(
+		simulation,
+		broadcast_camera,
+		_home_team_name,
+		_away_team_name,
+		_season_mode
+	)
 
 
 func _show_setup_screen() -> void:
 	_setup_screen = SETUP_SCENE.instantiate()
 	add_child(_setup_screen)
 	_setup_screen.kick_off_requested.connect(_on_kick_off_requested)
+	_setup_screen.season_requested.connect(_on_season_requested)
+
+
+func _on_season_requested() -> void:
+	var tree := get_tree()
+	if tree != null:
+		tree.change_scene_to_file("res://scenes/SeasonHub.tscn")
 
 
 func _on_kick_off_requested(config: Dictionary) -> void:
+	if _setup_screen != null:
+		_setup_screen.visible = false
+		_setup_screen.queue_free()
+		_setup_screen = null
+	_start_match_from_config(config, false)
+
+
+func _start_match_from_config(config: Dictionary, season_mode: bool) -> void:
 	if _match_started:
 		return
 	_match_started = true
+	_season_mode = season_mode
+	_season_result_recorded = false
+	_season_fixture_index = int(config.get("fixture_index", -1))
 	_home_team_name = String(config.get("home_name", "HOME"))
 	_away_team_name = String(config.get("away_name", "AWAY"))
 	_home_shirt_color = Color.from_string(
@@ -667,14 +699,31 @@ func _on_kick_off_requested(config: Dictionary) -> void:
 	_match_minutes = int(config.get("match_minutes", 90))
 	_initial_speed = float(config.get("simulation_speed", 1))
 
-	if _setup_screen != null:
-		_setup_screen.visible = false
-		_setup_screen.queue_free()
-		_setup_screen = null
-
 	_build_players()
 	_start_simulation()
+	if _season_mode and simulation != null:
+		if not simulation.match_finished.is_connected(_on_season_match_finished):
+			simulation.match_finished.connect(_on_season_match_finished)
 	_build_hud()
+	if _season_mode and match_hud != null:
+		if not match_hud.return_to_season_requested.is_connected(_on_return_to_season_requested):
+			match_hud.return_to_season_requested.connect(_on_return_to_season_requested)
+
+
+func _on_season_match_finished() -> void:
+	if not _season_mode or _season_result_recorded or simulation == null:
+		return
+	_season_result_recorded = true
+	SEASON_MANAGER.complete_active_fixture(
+		int(simulation.home_score),
+		int(simulation.away_score)
+	)
+
+
+func _on_return_to_season_requested() -> void:
+	var tree := get_tree()
+	if tree != null:
+		tree.change_scene_to_file("res://scenes/SeasonHub.tscn")
 
 
 func _shorts_for_shirt(shirt: Color) -> Color:
