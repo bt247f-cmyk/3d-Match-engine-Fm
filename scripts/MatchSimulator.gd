@@ -587,22 +587,22 @@ func _carrier_decide(agent: Agent) -> void:
 		_force_pass(agent, false, false)
 		return
 
-	if team_progress > 17.0 and absf(agent.pos.y) > 15.0:
+	if team_progress > 12.0 and absf(agent.pos.y) > 13.0:
 		var cross_target := _find_teammate_in_box(agent)
-		if cross_target >= 0 and _rng.randf() < 0.58:
+		if cross_target >= 0 and _rng.randf() < 0.70:
 			_start_pass(agent, cross_target, true, true, false)
 			return
 
 	var shoot_chance := 0.0
 	if distance_to_goal < 12.0:
-		shoot_chance = 0.64 + 0.30 * agent.finishing
+		shoot_chance = 0.72 + 0.25 * agent.finishing
 	elif distance_to_goal < 23.0:
-		shoot_chance = 0.24 + 0.34 * agent.finishing
+		shoot_chance = 0.30 + 0.36 * agent.finishing
 	elif distance_to_goal < 32.0:
 		if agent.role == "FWD":
-			shoot_chance = 0.07 + 0.17 * agent.finishing
+			shoot_chance = 0.10 + 0.18 * agent.finishing
 		else:
-			shoot_chance = 0.03 + 0.08 * agent.finishing
+			shoot_chance = 0.04 + 0.08 * agent.finishing
 	if pressure < 1.4:
 		shoot_chance += 0.05
 
@@ -677,9 +677,9 @@ func _find_teammate_in_box(carrier: Agent) -> int:
 		var other: Agent = _agents[i]
 		if other.team != carrier.team or other.index == carrier.index or other.is_gk:
 			continue
-		if (other.pos.x * dir) < HALF_LENGTH - 22.0:
+		if (other.pos.x * dir) < HALF_LENGTH - 24.0:
 			continue
-		if absf(other.pos.y) > 16.0:
+		if absf(other.pos.y) > 17.0:
 			continue
 		var score := -other.pos.distance_to(goal_center)
 		score -= _nearest_opponent_distance_to_position(other.pos, 1 - carrier.team) * 0.4
@@ -817,9 +817,9 @@ func _attempt_shot(shooter: Agent) -> void:
 	var distance := shooter.pos.distance_to(Vector2(goal_x, 0.0))
 	var pressure := _nearest_opponent_distance(shooter)
 
-	var on_target_chance := 0.34 + 0.40 * shooter.finishing - distance * 0.007
-	on_target_chance -= clampf(2.0 - pressure, 0.0, 2.0) * 0.06
-	on_target_chance = clampf(on_target_chance, 0.16, 0.90)
+	var on_target_chance := 0.37 + 0.40 * shooter.finishing - distance * 0.006
+	on_target_chance -= clampf(2.0 - pressure, 0.0, 2.0) * 0.05
+	on_target_chance = clampf(on_target_chance, 0.16, 0.92)
 
 	var outcome := "miss"
 	var target_x := goal_x + dir * 0.55
@@ -835,9 +835,9 @@ func _attempt_shot(shooter: Agent) -> void:
 		if goalkeeper != null:
 			keeper_positioning = goalkeeper.positioning
 		var corner_factor := absf(target_z) / GOAL_HALF_WIDTH
-		var save_chance := 0.30 + 0.45 * keeper_positioning - 0.22 * shooter.finishing
+		var save_chance := 0.31 + 0.45 * keeper_positioning - 0.24 * shooter.finishing
 		save_chance -= 0.16 * corner_factor
-		save_chance += distance * 0.005
+		save_chance += distance * 0.004
 		save_chance = clampf(save_chance, 0.06, 0.85)
 
 		if _rng.randf() < save_chance:
@@ -1216,7 +1216,7 @@ func _formation_target(agent: Agent, attacking: bool) -> Vector2:
 	else:
 		match agent.role:
 			"DEF":
-				target_progress = agent.base_x + ball_progress * 0.40
+				target_progress = agent.base_x + ball_progress * 0.25 + 3.0
 			"MID":
 				target_progress = agent.base_x + ball_progress * 0.35 - 2.0
 			_:
