@@ -2,6 +2,7 @@ extends Node
 
 signal goal_scored(team: int)
 signal match_finished()
+signal match_event(event_type: String, team: int, player_number: int, other_number: int)
 
 enum AIState { SUPPORT, PRESS, DRIBBLE, PASS, SHOOT, GOALKEEPER_SAVE }
 enum RestartKind { NONE, KICKOFF, THROW_IN, GOAL_KICK, OFFSIDE, KEEPER_HOLD }
@@ -833,6 +834,7 @@ func _start_pass(passer: Agent, receiver_index: int, lofted: bool, cross: bool, 
 	passer.state = AIState.PASS
 	passer.state_timer = 0.45
 	passer.decision_timer = 0.0
+	match_event.emit("cross" if cross else "pass", passer.team, passer.number, receiver.number)
 
 
 func _attempt_shot(shooter: Agent) -> void:
@@ -910,6 +912,7 @@ func _attempt_shot(shooter: Agent) -> void:
 	shooter.state = AIState.SHOOT
 	shooter.state_timer = 0.55
 	shooter.decision_timer = 0.0
+	match_event.emit("shot", shooter.team, shooter.number, 0)
 
 
 func _try_tackle(carrier: Agent) -> void:
@@ -936,6 +939,7 @@ func _try_tackle(carrier: Agent) -> void:
 	if _rng.randf() < tackle_chance:
 		_give_ball_to(best)
 		_tackle_cooldown = 1.0
+		match_event.emit("tackle", defender.team, defender.number, carrier.number)
 
 
 func _give_ball_to(index: int) -> void:
@@ -1052,17 +1056,23 @@ func _resolve_flight() -> void:
 func _resolve_shot(outcome: String, team: int, kicker_index: int) -> void:
 	var defending_team := 1 - team
 	var gk_index := _goalkeeper_index(defending_team)
+	var shooter := _agent_at(kicker_index)
+	var shooter_number := 0
+	if shooter != null:
+		shooter_number = shooter.number
 
 	if outcome == "goal":
 		if team == 0:
 			home_score += 1
 		else:
 			away_score += 1
+		match_event.emit("goal", team, shooter_number, 0)
 		goal_scored.emit(team)
 		_start_restart(RestartKind.KICKOFF, defending_team, Vector2.ZERO, 1.4)
 	elif outcome == "save":
 		var keeper := _agent_at(gk_index)
 		if keeper != null:
+			match_event.emit("save", defending_team, keeper.number, shooter_number)
 			var hold_spot := keeper.pos + Vector2(_attack_dir(defending_team) * 0.45, 0.0)
 			_start_restart(RestartKind.KEEPER_HOLD, defending_team, hold_spot, 0.85)
 		else:

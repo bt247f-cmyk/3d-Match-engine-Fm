@@ -3,6 +3,7 @@ extends Node3D
 const BALL_SCRIPT = preload("res://scripts/MatchBall.gd")
 const CAMERA_SCRIPT = preload("res://scripts/BroadcastCamera.gd")
 const SIMULATOR_SCRIPT = preload("res://scripts/MatchSimulator.gd")
+const HUD_SCENE = preload("res://scenes/MatchHUD.tscn")
 
 const PITCH_LENGTH := 105.0
 const PITCH_WIDTH := 68.0
@@ -24,17 +25,12 @@ const LINE_WIDTH := 0.12
 var football
 var broadcast_camera
 var simulation
+var match_hud
 var _player_nodes: Array = []
 
 var _line_material: StandardMaterial3D
 var _goal_frame_material: StandardMaterial3D
 var _net_material: StandardMaterial3D
-
-var _camera_buttons: Dictionary = {}
-var _idle_button_style: StyleBoxFlat
-var _hover_button_style: StyleBoxFlat
-var _active_button_style: StyleBoxFlat
-var _pressed_button_style: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -45,8 +41,8 @@ func _ready() -> void:
 	_build_players()
 	_build_ball()
 	_build_camera()
-	_build_camera_controls()
 	_start_simulation()
+	_build_hud()
 
 
 func _build_environment() -> void:
@@ -612,140 +608,12 @@ func _build_camera() -> void:
 	add_child(broadcast_camera)
 
 
-func _build_camera_controls() -> void:
-	var layer := CanvasLayer.new()
-	layer.name = "CameraControls"
-	layer.layer = 10
-	add_child(layer)
-
-	var root_control := Control.new()
-	root_control.name = "Root"
-	root_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(root_control)
-	root_control.anchor_left = 0.0
-	root_control.anchor_top = 0.0
-	root_control.anchor_right = 1.0
-	root_control.anchor_bottom = 1.0
-	root_control.offset_left = 0.0
-	root_control.offset_top = 0.0
-	root_control.offset_right = 0.0
-	root_control.offset_bottom = 0.0
-
-	var panel := VBoxContainer.new()
-	panel.name = "CameraPanel"
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.anchor_left = 1.0
-	panel.anchor_top = 0.0
-	panel.anchor_right = 1.0
-	panel.anchor_bottom = 0.0
-	panel.offset_left = -206.0
-	panel.offset_top = 14.0
-	panel.offset_right = -14.0
-	panel.offset_bottom = 220.0
-	panel.add_theme_constant_override("separation", 8)
-	root_control.add_child(panel)
-
-	var title := Label.new()
-	title.name = "CameraTitle"
-	title.text = "CAMERA"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title.add_theme_font_size_override("font_size", 12)
-	title.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92, 0.92))
-	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.75))
-	title.add_theme_constant_override("shadow_offset_x", 1)
-	title.add_theme_constant_override("shadow_offset_y", 1)
-	panel.add_child(title)
-
-	_idle_button_style = _button_style(Color(0.05, 0.075, 0.10, 0.88), Color(1.0, 1.0, 1.0, 0.2))
-	_hover_button_style = _button_style(Color(0.085, 0.13, 0.17, 0.96), Color(1.0, 1.0, 1.0, 0.4))
-	_active_button_style = _button_style(Color(0.06, 0.54, 0.32, 0.97), Color(0.62, 0.95, 0.78, 0.95))
-	_pressed_button_style = _button_style(Color(0.045, 0.40, 0.24, 0.99), Color(0.62, 0.95, 0.78, 0.95))
-
-	var presets: Array = [
-		{"id": CAMERA_SCRIPT.PRESET_TV, "label": "TV Broadcast", "node": "TVBroadcastButton"},
-		{"id": CAMERA_SCRIPT.PRESET_TOPDOWN, "label": "Tactical Top-Down", "node": "TopDownButton"},
-		{"id": CAMERA_SCRIPT.PRESET_BEHIND, "label": "Behind Goal", "node": "BehindGoalButton"},
-	]
-
-	for entry in presets:
-		var preset_id: String = entry["id"]
-		var button := Button.new()
-		button.name = String(entry["node"])
-		button.text = String(entry["label"])
-		button.custom_minimum_size = Vector2(0.0, 46.0)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.focus_mode = Control.FOCUS_NONE
-		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		button.add_theme_font_size_override("font_size", 15)
-		button.add_theme_color_override("font_color", Color(0.88, 0.95, 0.93))
-		button.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
-		button.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0))
-		button.add_theme_stylebox_override("normal", _idle_button_style)
-		button.add_theme_stylebox_override("hover", _hover_button_style)
-		button.add_theme_stylebox_override("pressed", _pressed_button_style)
-		button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		button.pressed.connect(_on_camera_preset_pressed.bind(preset_id))
-		panel.add_child(button)
-		_camera_buttons[preset_id] = button
-
-	var hint := Label.new()
-	hint.name = "ControlHint"
-	hint.text = "Drag to pan  |  Pinch or scroll to zoom"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint.anchor_left = 0.0
-	hint.anchor_top = 1.0
-	hint.anchor_right = 1.0
-	hint.anchor_bottom = 1.0
-	hint.offset_left = 16.0
-	hint.offset_top = -36.0
-	hint.offset_right = -16.0
-	hint.offset_bottom = -10.0
-	hint.add_theme_font_size_override("font_size", 13)
-	hint.add_theme_color_override("font_color", Color(0.94, 0.98, 0.96, 0.78))
-	hint.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
-	hint.add_theme_constant_override("shadow_offset_x", 1)
-	hint.add_theme_constant_override("shadow_offset_y", 1)
-	root_control.add_child(hint)
-
-	if broadcast_camera != null:
-		if not broadcast_camera.preset_changed.is_connected(_on_camera_preset_changed):
-			broadcast_camera.preset_changed.connect(_on_camera_preset_changed)
-		_on_camera_preset_changed(broadcast_camera.current_preset)
-
-
-func _on_camera_preset_pressed(preset_id: String) -> void:
-	if broadcast_camera != null:
-		broadcast_camera.apply_preset(preset_id)
-
-
-func _on_camera_preset_changed(preset_id: String) -> void:
-	for key in _camera_buttons.keys():
-		var button: Button = _camera_buttons[key]
-		var is_active: bool = str(key) == preset_id
-		button.add_theme_stylebox_override(
-			"normal",
-			_active_button_style if is_active else _idle_button_style
-		)
-		button.add_theme_color_override(
-			"font_color",
-			Color(1.0, 1.0, 1.0) if is_active else Color(0.88, 0.95, 0.93)
-		)
-
-
-func _button_style(background: Color, border: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = background
-	style.border_color = border
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(10)
-	style.content_margin_left = 12.0
-	style.content_margin_right = 12.0
-	style.content_margin_top = 8.0
-	style.content_margin_bottom = 8.0
-	return style
+func _build_hud() -> void:
+	if simulation == null or broadcast_camera == null:
+		return
+	match_hud = HUD_SCENE.instantiate()
+	add_child(match_hud)
+	match_hud.setup(simulation, broadcast_camera)
 
 
 func _create_net_material() -> StandardMaterial3D:
