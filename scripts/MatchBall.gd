@@ -125,7 +125,7 @@ func _update_visuals() -> void:
 	if not is_instance_valid(_shadow):
 		return
 
-	_shadow.global_position = Vector3(global_position.x, 0.027, global_position.z)
+	_shadow.position = Vector3(position.x, 0.027, position.z)
 	var height_factor := clampf(altitude / 4.0, 0.0, 1.0)
 	var shadow_scale := lerpf(1.0, 0.46, height_factor)
 	_shadow.scale = Vector3(shadow_scale, shadow_scale, shadow_scale)

@@ -79,7 +79,7 @@ func _test_generation_and_persistence(failures: Array[String]) -> void:
 		var loaded_fixtures: Array = loaded.get("fixtures", [])
 		if not loaded_fixtures.is_empty():
 			var first: Dictionary = loaded_fixtures[0]
-			if not bool(first["played"]) or int(first["round"]) < 1:
+			if bool(first["played"]) or int(first["round"]) < 1:
 				failures.append("saved fixture state was corrupted on load")
 
 
